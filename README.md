@@ -11,6 +11,7 @@ Clients, jobs, materials, staged invoicing, online payments, scheduling, time tr
 | Area | What a user gets |
 |---|---|
 | **Clients and jobs** | Client records, jobs with status (quoted / scheduled / in progress / completed), crew assignments, address autocomplete, documents (PDFs, photos, specs) and a per-job Billing panel. |
+| **Estimates** | Each job's pricing page doubles as the estimate: lump-sum or quantity × rate lines with spec codes and sections, price ranges, alternates (shown, not totalled), included scope and notes. The estimate page previews it as the client will read it and exports **PDF** and **Word**, or emails the PDF. Every download or send keeps a numbered version ("Revised pricing" after the first); marking one accepted moves a quoted job to scheduled. |
 | **Invoices** | Draft, send, remind. Bill a job in stages: deposit, numbered progress payments, final. Approved change orders raise the contract total. Claude can draft an invoice from a PDF, image or Google Doc, and proofread it before sending. Invoice numbers are sequential per year. |
 | **Online payments** | Each invoice carries a pay link. Clients pay by bank transfer (ACH, preferred) or card through Stripe Checkout; Stripe's webhook records the payment and marks the invoice processing, then paid. |
 | **Materials** | Material purchases per job. Photograph a receipt and Claude reads it into line items for review and bulk save. |
@@ -149,7 +150,7 @@ Run `grep -rhoE 'app\.(get|post|put|patch|delete)\("/api/[^"]+"' server/*.ts | s
 |---|---|
 | `/` | Dashboard: outstanding, collected this month, needs attention, this week on site |
 | `/clients` | Clients |
-| `/jobs`, `/jobs/:id`, `/jobs/:id/line-items` | Jobs, job detail (documents, crew, materials, Billing panel), pricing |
+| `/jobs`, `/jobs/:id`, `/jobs/:id/line-items`, `/jobs/:id/estimate` | Jobs, job detail (documents, crew, materials, Billing panel), pricing, estimate (preview, PDF/Word, send, versions) |
 | `/materials` | Material purchases and receipt scanning |
 | `/invoices`, `/invoices/new`, `/invoices/:id`, `/invoices/:id/payment` | Invoices, builder with stage picker, detail, record payment |
 | `/change-orders` | Change orders |
