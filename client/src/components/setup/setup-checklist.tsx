@@ -1,7 +1,9 @@
-// "Set up your business": shown at the top of the dashboard until the basics
-// exist, so a new account knows what to do first and in what order. Each
-// step links to where it's done. The card hides itself once every step is
-// complete, or when an admin dismisses it for the whole team.
+// "Set up your business": shown at the top of the dashboard until the whole
+// workflow has been through once (company, client, job, estimate, invoice,
+// crew, payroll; connecting Gmail is optional), so a new account knows what
+// to do next and in what order. Each step links to where it's done. The card
+// hides itself once every required step is done, or when an admin dismisses
+// it for the whole team.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { ArrowRight, Check, ClipboardCheck, X } from "lucide-react";
@@ -13,6 +15,10 @@ export interface SetupStatus {
   clients: number;
   jobs: number;
   invoices: number;
+  estimates: number;
+  employees: number;
+  payrollRuns: number;
+  gmailConnected: boolean;
   dismissed: boolean;
   /** Company details saved and at least one client: the app is unlocked. */
   ready: boolean;
@@ -21,12 +27,18 @@ export interface SetupStatus {
 
 export const SETUP_STATUS_URL = "/api/setup/status";
 
-export function setupSteps(status: SetupStatus) {
+export interface SetupStep { key: string; label: string; hint: string; href: string; done: boolean; optional?: boolean }
+
+export function setupSteps(status: SetupStatus): SetupStep[] {
   return [
     { key: "company", label: "Add your company details", hint: "Name, email and address go on every invoice.", href: "/settings", done: status.companyDetails },
     { key: "client", label: "Add your first client", hint: "Jobs and invoices belong to a client, so this comes first.", href: "/clients?new=1", done: status.clients > 0 },
-    { key: "job", label: "Create a job for that client", hint: "Hours, materials and scheduling all hang off a job.", href: "/jobs?new=1", done: status.jobs > 0 },
-    { key: "invoice", label: "Send your first invoice", hint: "Build it from the job and email it to the client.", href: "/invoices/new", done: status.invoices > 0 },
+    { key: "job", label: "Create a job for that client", hint: "One job per body of work. Another phase at the same site is its own job.", href: "/jobs?new=1", done: status.jobs > 0 },
+    { key: "estimate", label: "Price the job and send the estimate", hint: "Add the job's prices on Pricing, then download or email the estimate.", href: "/pricing", done: (status.estimates ?? 0) > 0 },
+    { key: "invoice", label: "Send your first invoice", hint: "Once the estimate is accepted, start with the deposit.", href: "/invoices/new", done: status.invoices > 0 },
+    { key: "crew", label: "Add your crew", hint: "Each employee's day rate and contact details, for hours and payroll.", href: "/employees", done: (status.employees ?? 0) > 0 },
+    { key: "payroll", label: "Run your first payroll", hint: "Hours flow into a Gusto pay run you review and submit.", href: "/payroll", done: (status.payrollRuns ?? 0) > 0 },
+    { key: "gmail", label: "Connect your Gmail", hint: "Client emails show up in Inbox, updated every morning.", href: "/inbox?view=gmail", done: !!status.gmailConnected, optional: true },
   ];
 }
 
@@ -45,7 +57,8 @@ export function SetupChecklist() {
   if (!isSetupStatus(status) || status.complete || status.dismissed) return null;
 
   const steps = setupSteps(status);
-  const doneCount = steps.filter((step) => step.done).length;
+  const required = steps.filter((step) => !step.optional);
+  const doneCount = required.filter((step) => step.done).length;
   const next = steps.find((step) => !step.done);
 
   return (
@@ -55,7 +68,7 @@ export function SetupChecklist() {
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-jx-green text-white"><ClipboardCheck className="h-5 w-5" aria-hidden="true" /></div>
           <div>
             <h2 id="setup-checklist-title" className="font-display text-2xl !font-bold tracking-[-.03em] text-jx-ink">Set up your business</h2>
-            <p className="mt-1 text-sm text-jx-ink-2">{doneCount} of {steps.length} done. Do these in order and everything else in JobsOxo falls into place.</p>
+            <p className="mt-1 text-sm text-jx-ink-2">{doneCount} of {required.length} done. Do these in order and everything else in JobsOxo falls into place.</p>
           </div>
         </div>
         {user?.isAdmin && (
@@ -73,7 +86,10 @@ export function SetupChecklist() {
                 {step.done ? <Check className="h-4 w-4" /> : index + 1}
               </span>
               <span className="min-w-0 flex-1">
-                <span className={`block text-sm font-semibold ${step.done ? "line-through" : "text-jx-ink"}`}>{step.label}</span>
+                <span className={`block text-sm font-semibold ${step.done ? "line-through" : "text-jx-ink"}`}>
+                  {step.label}
+                  {step.optional && <span className="ml-1.5 rounded-full bg-jx-surface px-2 py-0.5 text-[11px] font-medium text-jx-ink-2 no-underline">Optional</span>}
+                </span>
                 {!step.done && <span className="mt-0.5 block text-xs text-jx-ink-2">{step.hint}</span>}
               </span>
               {step === next && <ArrowRight className="h-4 w-4 shrink-0 text-jx-green-ink" aria-hidden="true" />}

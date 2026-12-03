@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { estimatedPayForHours, hourlyRateFromDayRate } from "@shared/pay-rates";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { formatPhone } from "@/lib/formatPhone";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -1403,10 +1403,35 @@ const SMS_STATUS: Record<string, { bg: string; fg: string; label: string }> = {
 
 // ── Section tab types ─────────────────────────────────────────────────────────
 type Section = "payroll" | "employees" | "time" | "smslog" | "history" | "bank" | "settings";
+const SECTIONS: readonly Section[] = ["payroll", "employees", "time", "smslog", "history", "bank", "settings"];
+
+/**
+ * The tab the address asks for: /employees is the Employees tab (it has its
+ * own place in the main menu), /payroll?section=hours etc. pick the others.
+ */
+export function sectionFromUrl(path: string, search: string): Section | null {
+  if (path === "/employees") return "employees";
+  const asked = new URLSearchParams(search).get("section");
+  return SECTIONS.includes(asked as Section) && asked !== "employees" ? (asked as Section) : null;
+}
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function Payroll() {
-  const [activeSection, setActiveSection] = useState<Section>("payroll");
+  const [location, navigate] = useLocation();
+  const search = useSearch();
+  const urlSection = sectionFromUrl(location, search);
+  const [activeSection, setActiveSection] = useState<Section>(urlSection ?? "payroll");
+  // Follow the address (main-menu clicks between Employees and Payroll reuse this page).
+  useEffect(() => {
+    if (urlSection) setActiveSection(urlSection);
+    else if (location === "/payroll") setActiveSection((current) => (current === "employees" ? "payroll" : current));
+  }, [urlSection, location]);
+  // Switching tabs keeps the address (and the highlighted menu item) in step.
+  const chooseSection = (next: Section) => {
+    if (next === "employees" && location !== "/employees") navigate("/employees");
+    else if (next !== "employees" && location === "/employees") navigate(`/payroll?section=${next}`);
+    else setActiveSection(next);
+  };
   const [periodIdx, setPeriodIdx] = useState(0);
   const [isRunPayrollOpen, setIsRunPayrollOpen] = useState(false);
   const [isEmployeeDialogOpen, setIsEmployeeDialogOpen] = useState(false);
@@ -1643,7 +1668,7 @@ export default function Payroll() {
   const nextStep = payrollNextStep(statusInput);
   const statusItems = payrollStatusItems({ ...statusInput, periodLabel: currentPeriod ? periodLabel(currentPeriod.start, currentPeriod.end) : null });
   const scrollToWorkspace = () => {
-    setActiveSection("payroll");
+    chooseSection("payroll");
     requestAnimationFrame(() => document.getElementById("gusto-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
   const runNextStep = () => {
@@ -1890,7 +1915,7 @@ export default function Payroll() {
             {SECTION_TABS.map(s => {
               const active = activeSection === s.key;
               return (
-                <button key={s.key} aria-pressed={active} onClick={() => setActiveSection(s.key)}
+                <button key={s.key} aria-pressed={active} onClick={() => chooseSection(s.key)}
                   style={{ display: "inline-flex", alignItems: "center", gap: "7px", cursor: "pointer", fontFamily: "inherit", fontSize: "13px", fontWeight: 600, padding: "7px 13px", borderRadius: "8px", border: "1px solid " + (active ? "transparent" : "var(--panel-bd)"), background: active ? "var(--jox-primary)" : "var(--panel)", color: active ? "#fff" : "var(--muted)" }}
                   data-testid={`tab-${s.key}`}>
                   {s.key === "smslog" && <MessageSquare style={{ width: "12px", height: "12px" }} />}

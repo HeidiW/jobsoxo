@@ -21,7 +21,7 @@ describe("SetupChecklist", () => {
     queryClient.clear();
     posts = [];
     auth.user = { id: "u1", isAdmin: true };
-    status = { companyDetails: true, clients: 0, jobs: 0, invoices: 0, dismissed: false, ready: false, complete: false };
+    status = { companyDetails: true, clients: 0, jobs: 0, invoices: 0, estimates: 0, employees: 0, payrollRuns: 0, gmailConnected: false, dismissed: false, ready: false, complete: false };
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") { posts.push(String(url)); status = { ...status, dismissed: true }; }
       return Response.json(status);
@@ -29,15 +29,27 @@ describe("SetupChecklist", () => {
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it("orders the steps with clients before jobs", () => {
-    expect(setupSteps(status).map((step) => step.key)).toEqual(["company", "client", "job", "invoice"]);
-    expect(setupSteps(status).find((step) => step.key === "client")?.href).toBe("/clients?new=1");
+  it("follows the workflow: client before job, estimate before invoice, crew before payroll, Gmail optional", () => {
+    const steps = setupSteps(status);
+    expect(steps.map((step) => step.key)).toEqual(["company", "client", "job", "estimate", "invoice", "crew", "payroll", "gmail"]);
+    expect(steps.find((step) => step.key === "client")?.href).toBe("/clients?new=1");
+    expect(steps.find((step) => step.key === "estimate")?.href).toBe("/pricing");
+    expect(steps.find((step) => step.key === "crew")?.href).toBe("/employees");
+    expect(steps.filter((step) => step.optional).map((step) => step.key)).toEqual(["gmail"]);
+  });
+
+  it("ticks each step from what exists", () => {
+    const steps = setupSteps({ ...status, clients: 2, jobs: 1, estimates: 3, invoices: 0, employees: 4, payrollRuns: 0, gmailConnected: true });
+    expect(Object.fromEntries(steps.map((step) => [step.key, step.done]))).toEqual({
+      company: true, client: true, job: true, estimate: true, invoice: false, crew: true, payroll: false, gmail: true,
+    });
   });
 
   it("shows progress, ticks what's done and points at the next step", async () => {
     mount();
     const card = await screen.findByTestId("setup-checklist");
-    expect(card).toHaveTextContent("1 of 4 done");
+    expect(card).toHaveTextContent("1 of 7 done");
+    expect(screen.getByTestId("setup-step-gmail")).toHaveTextContent("Optional");
     expect(screen.getByTestId("setup-step-company")).toHaveAttribute("data-done", "true");
     expect(screen.getByTestId("setup-step-client")).toHaveAttribute("data-done", "false");
     expect(screen.getByRole("link", { name: /Add your first client/ })).toHaveAttribute("href", "/clients?new=1");

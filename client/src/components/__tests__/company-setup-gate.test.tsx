@@ -10,7 +10,7 @@ import type { SetupStatus } from "@/components/setup/setup-checklist";
 import { queryClient } from "@/lib/queryClient";
 
 const status = (over: Partial<SetupStatus>): SetupStatus => ({
-  companyDetails: true, clients: 1, jobs: 0, invoices: 0, dismissed: false, ready: true, complete: false, ...over,
+  companyDetails: true, clients: 1, jobs: 0, invoices: 0, estimates: 0, employees: 0, payrollRuns: 0, gmailConnected: false, dismissed: false, ready: true, complete: false, ...over,
 });
 
 function renderAt(path: string, setup: SetupStatus | null) {

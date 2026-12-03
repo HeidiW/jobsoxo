@@ -37,14 +37,14 @@ describe("AppSidebar", () => {
     window.history.replaceState({}, "", "/");
   });
 
-  it("renders exactly ten main destinations and keeps Settings separate", () => {
+  it("renders exactly eleven main destinations and keeps Settings separate", () => {
     renderSidebar("/");
     const mainMenu = screen.getByText("Main menu").closest('[data-slot="sidebar-group"]');
     expect(mainMenu).not.toBeNull();
     const items = Array.from(mainMenu!.querySelectorAll('a[data-testid^="nav-"]'));
     expect(items.map((item) => item.textContent?.trim())).toEqual([
       "Dashboard", "Clients", "Jobs", "Pricing", "Materials", "Invoices", "Change Orders",
-      "Scheduling", "Payroll", "Inbox",
+      "Scheduling", "Employees", "Payroll", "Inbox",
     ]);
     expect(screen.getByText("Settings").closest('[data-slot="sidebar-group"]')).not.toBe(mainMenu);
     expect(screen.queryByTestId("nav-gusto-worksheet")).not.toBeInTheDocument();
@@ -55,6 +55,7 @@ describe("AppSidebar", () => {
     ["/invoices/new", "nav-invoices"],
     ["/pricing", "nav-pricing"],
     ["/payroll/worksheet?employeeId=crew-8", "nav-payroll"],
+    ["/employees", "nav-employees"],
   ])("marks the correct parent active for %s", (path, testId) => {
     renderSidebar(path);
     expect(screen.getByTestId(testId)).toHaveAttribute("data-active", "true");

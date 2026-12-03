@@ -1,6 +1,7 @@
 // "Set up your business": the first-run welcome and the dashboard checklist
 // for a new account. Each step is derived from what already exists (company
-// details, clients, jobs, invoices), so there is nothing to keep in sync; the
+// details, clients, jobs, estimates, invoices, crew, payroll runs, a connected
+// Gmail), so there is nothing to keep in sync; the
 // only stored state is whether an admin dismissed the card for the whole team.
 // Until the company details are saved and there is a client, the app is
 // locked to the welcome screen for everyone ("ready" is false), and
@@ -8,10 +9,10 @@
 // moment both are true, settings.setup_completed_at is stamped and the lock
 // never comes back, even if the last client is later deleted.
 import type { Express, NextFunction, Request, Response } from "express";
-import { sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
-import { clients as clientsTable, settings as settingsTable } from "@shared/schema";
+import { clients as clientsTable, employees, estimates, googleTokens, gustoPayrollRuns, settings as settingsTable } from "@shared/schema";
 import { missingCompanyFields } from "@shared/company-setup";
 
 // Once setup is finished it stays finished, so remember it per process and
@@ -70,16 +71,29 @@ export interface SetupStatus {
   clients: number;
   jobs: number;
   invoices: number;
+  /** Saved estimate versions (downloaded or sent). */
+  estimates: number;
+  employees: number;
+  /** Payroll runs Gusto took (submitted, processed or paid). */
+  payrollRuns: number;
+  /** Whether the person asking has connected their Gmail (the inbox is per person). */
+  gmailConnected: boolean;
   dismissed: boolean;
   /** First-run setup finished (company details and a client, once): the rest of the app opens. */
   ready: boolean;
-  /** Every step done; the card hides itself without needing a dismissal. */
+  /** Every required step done (Gmail is optional); the card hides itself without needing a dismissal. */
   complete: boolean;
 }
 
-export async function setupStatus(): Promise<SetupStatus> {
-  const [settings, clients, jobs, invoices] = await Promise.all([
+const count = sql<number>`count(*)::int`;
+
+export async function setupStatus(userId?: string | null): Promise<SetupStatus> {
+  const [settings, clients, jobs, invoices, [estimateRows], [employeeRows], [runRows], [gmail]] = await Promise.all([
     storage.getSettings(), storage.getClients(), storage.getJobs(), storage.getInvoices(),
+    db.select({ n: count }).from(estimates),
+    db.select({ n: count }).from(employees),
+    db.select({ n: count }).from(gustoPayrollRuns).where(inArray(gustoPayrollRuns.status, ["submitted", "processed", "paid"])),
+    userId ? db.select({ id: googleTokens.id }).from(googleTokens).where(eq(googleTokens.userId, userId)).limit(1) : Promise.resolve([]),
   ]);
   const companyDetails = missingCompanyFields(settings).length === 0;
   const ready = await setupReady();
@@ -88,26 +102,32 @@ export async function setupStatus(): Promise<SetupStatus> {
     clients: clients.length,
     jobs: jobs.length,
     invoices: invoices.length,
+    estimates: estimateRows?.n ?? 0,
+    employees: employeeRows?.n ?? 0,
+    payrollRuns: runRows?.n ?? 0,
+    gmailConnected: !!gmail,
     dismissed: settings?.setupChecklistDismissed ?? false,
     ready,
   };
-  return { ...status, complete: companyDetails && clients.length > 0 && jobs.length > 0 && invoices.length > 0 };
+  const complete = companyDetails && status.clients > 0 && status.jobs > 0 && status.estimates > 0 && status.invoices > 0
+    && status.employees > 0 && status.payrollRuns > 0;
+  return { ...status, complete };
 }
 
 export function registerSetupRoutes(app: Express, requireAdmin: (req: Request, res: Response, next: NextFunction) => void) {
-  app.get("/api/setup/status", async (_req, res) => {
+  app.get("/api/setup/status", async (req, res) => {
     try {
-      res.json(await setupStatus());
+      res.json(await setupStatus(typeof req.session?.userId === "string" ? req.session.userId : null));
     } catch (error) {
       console.error("Setup status error:", error);
       res.status(500).json({ error: "Failed to load setup status" });
     }
   });
 
-  app.post("/api/setup/dismiss", requireAdmin, async (_req, res) => {
+  app.post("/api/setup/dismiss", requireAdmin, async (req, res) => {
     try {
       await storage.updateSettings({ setupChecklistDismissed: true });
-      res.json(await setupStatus());
+      res.json(await setupStatus(typeof req.session?.userId === "string" ? req.session.userId : null));
     } catch (error) {
       console.error("Dismiss setup checklist error:", error);
       res.status(500).json({ error: "Failed to dismiss the checklist" });

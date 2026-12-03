@@ -58,6 +58,7 @@ function Router() {
       <Route path="/scheduling" component={Scheduling} />
       <Route path="/payroll/worksheet" component={PayrollArea} />
       <Route path="/payroll" component={PayrollArea} />
+      <Route path="/employees" component={PayrollArea} />
       <Route path="/inbox" component={InboxShell} />
       <Route path="/inbox-tasks">
         <LegacyInboxRedirect />
@@ -82,6 +83,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "/change-orders": "Change Orders",
   "/scheduling": "Scheduling",
   "/payroll": "Payroll",
+  "/employees": "Employees",
   "/payroll/worksheet": "Gusto worksheet",
   "/inbox": "Inbox",
   "/settings": "Settings",

@@ -3,6 +3,9 @@ import request from "supertest";
 import type { Express } from "express";
 import { buildTestApp, buildAdminTestApp } from "./test-helpers";
 import { storage } from "./storage";
+import { sql } from "drizzle-orm";
+import { db } from "./db";
+import { gustoPayrollRuns } from "@shared/schema";
 
 describe("Set up your business checklist", () => {
   let app: Express;
@@ -24,11 +27,26 @@ describe("Set up your business checklist", () => {
     expect(mid.clients).toBeGreaterThan(0);
     expect(mid.ready).toBe(true);
     expect(mid.jobs).toBeGreaterThan(0);
-    expect(mid.complete).toBe(mid.invoices > 0);
 
+    // Start from a business with only a client and a job, then walk the rest of the workflow.
+    await db.execute(sql`delete from estimates`);
+    await db.execute(sql`delete from invoices`);
+    await db.execute(sql`delete from gusto_payroll_runs`);
+    const step = async () => (await request(app).get("/api/setup/status").expect(200)).body;
+    expect(await step()).toMatchObject({ estimates: 0, invoices: 0, payrollRuns: 0, gmailConnected: false, complete: false });
+
+    await request(app).post(`/api/jobs/${job.id}/estimates`).send({ date: "2026-12-03" }).expect(201);
     await storage.createInvoice({ clientId: client.id, jobId: job.id, invoiceNumber: `SETUP-${Date.now()}`, status: "draft", issueDate: new Date(), dueDate: new Date(), subtotal: "0", taxRate: "0", taxAmount: "0", total: "0", amountPaid: "0", balance: "0" } as never);
-    const after = (await request(app).get("/api/setup/status").expect(200)).body;
-    expect(after.complete).toBe(true);
+    await storage.createEmployee({ name: "Setup Painter", dayRate: "240" } as never);
+    expect(await step()).toMatchObject({ estimates: 1, invoices: 1, complete: false });
+
+    // A payroll run counts once Gusto took it, not while it's a draft.
+    const owner = await storage.createUser({ username: `setup-${Date.now()}@example.test`, password: "x", isAdmin: true } as never);
+    const run = { userId: owner.id, periodStart: "2026-11-16", periodEnd: "2026-11-29", payDate: "2026-12-04" };
+    await db.insert(gustoPayrollRuns).values({ ...run, status: "draft", idempotencyKey: `setup-draft-${owner.id}` });
+    expect((await step()).payrollRuns).toBe(0);
+    await db.insert(gustoPayrollRuns).values({ ...run, status: "submitted", idempotencyKey: `setup-submitted-${owner.id}` });
+    expect(await step()).toMatchObject({ payrollRuns: 1, complete: true });
   });
 
   it("lets an admin hide the checklist for everyone, and nobody else", async () => {

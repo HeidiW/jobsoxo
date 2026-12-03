@@ -5,10 +5,10 @@ import {
 import { APP_PRIMARY_NAV_ITEMS } from "@/components/app-sidebar";
 
 describe("JobsOxo shell navigation", () => {
-  it("keeps the ten primary destinations in the agreed order", () => {
+  it("keeps the eleven primary destinations in the agreed order", () => {
     expect(APP_PRIMARY_NAV_ITEMS).toEqual([
       "Dashboard", "Clients", "Jobs", "Pricing", "Materials", "Invoices", "Change Orders",
-      "Scheduling", "Payroll", "Inbox",
+      "Scheduling", "Employees", "Payroll", "Inbox",
     ]);
   });
 
