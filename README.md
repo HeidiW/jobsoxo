@@ -108,7 +108,7 @@ Auth           /api/auth/{setup-status,register,signup,login,logout,me,profile,
 Users/invites  /api/users, /api/users/:id, /api/users/:id/admin, /api/invites
 Setup          /api/setup/status, /api/setup/dismiss, /api/admin/seed
 Clients        /api/clients[/:id]
-Jobs           /api/jobs[/:id], /:id/{documents,line-items,assignments,billing},
+Jobs           /api/jobs[/:id], /:id/{documents,line-items,assignments,billing,safeguards},
                /api/job-documents/:docId[/download]
 Materials      /api/materials[/:id], /api/materials/bulk,
                /api/materials/scan-receipt[/status]
