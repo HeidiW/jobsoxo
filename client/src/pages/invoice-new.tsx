@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import type { JobSafeguards } from "@/components/pricing/agreed-pricing";
 import { clientEmailOptions } from "@shared/client-emails";
 import { parseScheduleDate } from "./scheduling-logic";
 import { LINE_ITEM_STATUSES, LINE_ITEM_STATUS_LABELS, type LineItemStatus } from "@shared/line-item-status";
@@ -587,6 +588,13 @@ export default function InvoiceNew() {
       toast({ title: "Couldn't save the job total", description: error instanceof Error ? error.message : undefined, variant: "destructive" });
     }
   };
+  // A second whole-job invoice usually bills the same work twice. The builder
+  // says what the job already has and waits for a deliberate answer before
+  // creating anything (drafts included); staged invoices are capped anyway.
+  const safeguardsQuery = useQuery<JobSafeguards>({ queryKey: ["/api/jobs", selectedJobId, "safeguards"], enabled: !!selectedJobId && stage === "standalone" && !draftId });
+  const otherInvoices = (safeguardsQuery.data?.invoices ?? []).filter((invoice) => invoice.id !== draftId);
+  const [invoicingAgainFor, setInvoicingAgainFor] = useState<string | null>(null);
+  const needsInvoiceConfirm = !draftId && stage === "standalone" && !!selectedJobId && otherInvoices.length > 0 && invoicingAgainFor !== selectedJobId;
   const stageIssue = isStaged(stage) ? (billing ? stageProblem(stage, basis, billing.contractTotal, billing.invoicedToDate, billing.scope) : null) : null;
   const stagedDue = isStaged(stage) && billing ? stageDueAmount(stage, basis, billing.contractTotal, billing.invoicedToDate, billing.scope) : 0;
   // Per-line progress: start from each line's work status the first time the scope is known.
@@ -613,6 +621,7 @@ export default function InvoiceNew() {
     subtotal, taxAmount, total, balance: total,
     stage,
     stageBasis: stage === "deposit" || stage === "progress" ? basis : null,
+    ...(invoicingAgainFor && invoicingAgainFor === formData.jobId ? { confirmAlreadyInvoiced: true } : {}),
     lineItems: (isStaged(stage) ? [] : lineItems).map(({ id: _id, hasQty, ...item }) => ({
       ...item,
       quantity: hasQty === false ? 1 : item.quantity,
@@ -706,12 +715,13 @@ export default function InvoiceNew() {
     }
     if (draftSignature === lastSavedSignature.current) return;
     if (!hasClient || (!draftId && !hasRealItem)) return;
+    if (needsInvoiceConfirm) return; // nothing is created until they answer the other-invoices question
     setSaveState("dirty");
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => { void persistDraft(); }, 2000);
     return () => { if (saveTimer.current) clearTimeout(saveTimer.current); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftSignature, hasClient, hasRealItem, draftId, lineItems]);
+  }, [draftSignature, hasClient, hasRealItem, draftId, lineItems, needsInvoiceConfirm]);
 
   // Only an unsaved or in-flight change is at risk when the tab closes.
   useEffect(() => {
@@ -759,6 +769,12 @@ export default function InvoiceNew() {
       setLocation(`/invoices/${data.id}`);
     },
     onError: (error: Error) => {
+      if (error instanceof ApiError && error.body?.code === "job_already_invoiced") {
+        setInvoicingAgainFor(null);
+        void queryClient.invalidateQueries({ queryKey: ["/api/jobs", selectedJobId, "safeguards"] });
+        toast({ title: "This job already has an invoice", description: String(error.body.error ?? ""), variant: "destructive" });
+        return;
+      }
       if (error instanceof ApiError && error.details) {
         Object.entries(error.details).forEach(([field, messages]) => {
           form.setError(field as keyof InvoiceFormValues, { type: "server", message: Array.isArray(messages) ? messages[0] : String(messages) });
@@ -1028,7 +1044,7 @@ export default function InvoiceNew() {
           </span>
           <button
             onClick={form.handleSubmit((d) => onSubmit(d, false))}
-            disabled={createInvoiceMutation.isPending || proofreading || !!stageIssue || (isStaged(stage) && !billing)}
+            disabled={createInvoiceMutation.isPending || proofreading || !!stageIssue || (isStaged(stage) && !billing) || needsInvoiceConfirm}
             type="button"
             className="invoice-secondary-action"
             data-testid="button-save-draft"
@@ -1038,7 +1054,7 @@ export default function InvoiceNew() {
           </button>
           <button
             onClick={form.handleSubmit((d) => onSubmit(d, true))}
-            disabled={createInvoiceMutation.isPending || proofreading || !!stageIssue || (isStaged(stage) && !billing)}
+            disabled={createInvoiceMutation.isPending || proofreading || !!stageIssue || (isStaged(stage) && !billing) || needsInvoiceConfirm}
             type="button"
             className="invoice-primary-action"
             data-testid="button-send-invoice"
@@ -1291,6 +1307,24 @@ export default function InvoiceNew() {
                           <p style={{ margin: "6px 0 0", fontSize: "12px", color: "#64748b" }}>
                             {stage === "standalone" ? "Bills exactly the line items below." : stage === "deposit" ? "Asks for part of the job's contract up front. The whole scope prints for context." : stage === "progress" ? `Progress payment ${stageNumber ?? 1} on this job. Bills the work done so far; earlier invoices, including a deposit, are credited automatically.` : "Bills whatever the earlier stages left on the contract."}
                           </p>
+                          {needsInvoiceConfirm && (
+                            <div role="alert" data-testid="panel-job-already-invoiced" style={{ marginTop: "10px", padding: "12px 14px", borderRadius: "12px", background: "#fffbeb", border: "1px solid #fcd34d", color: "#78350f", fontSize: "13px" }}>
+                              <p style={{ margin: 0, fontWeight: 700 }}>This job already has {otherInvoices.length === 1 ? "an invoice" : `${otherInvoices.length} invoices`}</p>
+                              <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+                                {otherInvoices.map((invoice) => (
+                                  <li key={invoice.id}>
+                                    <a href={`/invoices/${invoice.id}`} style={{ fontWeight: 600, textDecoration: "underline", color: "inherit" }} data-testid={`link-existing-invoice-${invoice.id}`}>{invoice.invoiceNumber}</a>
+                                    {` · ${invoice.status} · ${formatCurrency(invoice.total)}${invoice.stage !== "standalone" ? ` · ${INVOICE_STAGE_LABELS[invoice.stage as InvoiceStage] ?? invoice.stage}` : ""}`}
+                                  </li>
+                                ))}
+                              </ul>
+                              <p style={{ margin: "6px 0 0" }}>A second whole-job invoice bills the same work twice. To bill more of this job, choose Progress or Final above; for extra work, use a change order; for separate work at the same site, make a new job. If it's a draft you started, open it instead.</p>
+                              <button type="button" onClick={() => setInvoicingAgainFor(selectedJobId)} data-testid="button-invoice-again"
+                                style={{ ...inputStyle, width: "auto", marginTop: "8px", padding: "8px 14px", fontWeight: 700, cursor: "pointer", background: "#fff" }}>
+                                This is separate billing, continue
+                              </button>
+                            </div>
+                          )}
                           {isStaged(stage) && (
                             <div style={{ marginTop: "10px", padding: "12px 14px", borderRadius: "12px", background: "#f8fafc", border: "1px solid #e2e8f0" }} data-testid="stage-summary">
                               {billingQuery.isLoading ? <p style={{ margin: 0, fontSize: "13px", color: "#64748b" }}>Loading the job’s contract…</p>
@@ -1656,7 +1690,7 @@ export default function InvoiceNew() {
             <button
               type="button"
               onClick={form.handleSubmit((d) => onSubmit(d, false))}
-              disabled={createInvoiceMutation.isPending || !!stageIssue || (isStaged(stage) && !billing)}
+              disabled={createInvoiceMutation.isPending || !!stageIssue || (isStaged(stage) && !billing) || needsInvoiceConfirm}
               className="invoice-secondary-action"
               data-testid="button-save-invoice-bottom"
             >
@@ -1666,7 +1700,7 @@ export default function InvoiceNew() {
             <button
               type="button"
               onClick={form.handleSubmit((d) => onSubmit(d, true))}
-              disabled={createInvoiceMutation.isPending || !!stageIssue || (isStaged(stage) && !billing)}
+              disabled={createInvoiceMutation.isPending || !!stageIssue || (isStaged(stage) && !billing) || needsInvoiceConfirm}
               className="invoice-primary-action"
               data-testid="button-send-invoice-bottom"
             >

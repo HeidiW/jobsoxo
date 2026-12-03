@@ -20,7 +20,7 @@ const pointerMethods = ["hasPointerCapture", "setPointerCapture", "releasePointe
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 const phase1 = { id: "job-1", title: "Gramercy Rose and Jade Bars", clientId: "c1", address: "2 Lexington Ave, New York, NY 10010" };
 let posts: Array<Record<string, unknown>>;
-let onSuccess: ReturnType<typeof vi.fn>;
+let onSuccess: ReturnType<typeof vi.fn<() => void>>;
 
 function mount(props: Partial<Parameters<typeof JobForm>[0]> = {}) {
   return render(
@@ -45,7 +45,7 @@ describe("JobForm: a second job at the same site", () => {
   beforeEach(() => {
     queryClient.clear();
     posts = [];
-    onSuccess = vi.fn();
+    onSuccess = vi.fn<() => void>();
     vi.stubGlobal("PointerEvent", MouseEvent);
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url) === "/api/clients") return Response.json([{ id: "c1", name: "MG and Company" }]);

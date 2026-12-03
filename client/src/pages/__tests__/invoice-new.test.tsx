@@ -45,6 +45,7 @@ let draftPuts: Array<Record<string, unknown>>;
 let sends: number;
 let clientRecord: Record<string, unknown>;
 let clientPatches: Array<Record<string, unknown>>;
+let safeguards: { pricingAgreed: string[]; invoices: Array<Record<string, unknown>> };
 
 function mount() {
   return render(<QueryClientProvider client={queryClient}><InvoiceNew /></QueryClientProvider>);
@@ -66,6 +67,7 @@ describe("New invoice redesign", () => {
     queryClient.clear(); state.navigate.mockReset(); state.toast.mockReset();
     state.search = "jobId=job-1"; failures = new Set(); googleConnected = false; rejectSave = false;
     clientRecord = { ...client }; clientPatches = []; draftPuts = []; sends = 0; jobPatches = [];
+    safeguards = { pricingAgreed: [], invoices: [] };
     billing = {
       contractTotal: 11200, contractSource: "lines", linesTotal: 11200, invoicedToDate: 0, paidToDate: 0, remaining: 11200, nextProgressNumber: 1,
       scope: [{ section: "Walls and Stairway", description: "Protect, prep, prime and paint", amount: 5200 }, { section: "Skim and Paint", description: "Levelling skim and Super Flat finish", amount: 6000 }],
@@ -82,6 +84,7 @@ describe("New invoice redesign", () => {
       }
       if (path === "/api/jobs") return Response.json([job]);
       if (path === "/api/jobs/job-1/billing") return Response.json(billing);
+      if (path === "/api/jobs/job-1/safeguards") return Response.json(safeguards);
       if (path === "/api/jobs/job-1" && init?.method === "PATCH") {
         const body = JSON.parse(String(init.body));
         jobPatches.push(body);
@@ -226,6 +229,25 @@ describe("New invoice redesign", () => {
     await waitFor(() => expect(draftPuts).toHaveLength(1), { timeout: 4000 });
     expect(draftPuts[0].lineItems).toEqual([expect.objectContaining({ description: "Finish plaster walls and trim" })]);
     expect(creates()).toHaveLength(1);
+  }, 12000);
+
+  it("stops before a second whole-job invoice: lists what the job has, saves nothing until told it's separate billing", async () => {
+    safeguards = { pricingAgreed: [], invoices: [{ id: "inv-3", invoiceNumber: "JBX-2026-0003", status: "sent", total: 11200, stage: "standalone" }] };
+    mount(); await ready();
+    const panel = await screen.findByTestId("panel-job-already-invoiced");
+    expect(panel).toHaveTextContent("This job already has an invoice");
+    expect(panel).toHaveTextContent("JBX-2026-0003 · sent · $11,200.00");
+    expect(screen.getByTestId("link-existing-invoice-inv-3")).toHaveAttribute("href", "/invoices/inv-3");
+    await addItem();
+    expect(screen.getByTestId("button-save-draft")).toBeDisabled();
+    expect(screen.getByTestId("button-send-invoice")).toBeDisabled();
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(creates()).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("button-invoice-again"));
+    expect(screen.queryByTestId("panel-job-already-invoiced")).not.toBeInTheDocument();
+    await waitFor(() => expect(creates()).toHaveLength(1), { timeout: 4000 });
+    expect(JSON.parse(creates()[0][1].body as string)).toMatchObject({ jobId: "job-1", confirmAlreadyInvoiced: true });
   }, 12000);
 
   it("sends an autosaved draft by saving it and calling send, not by creating a second invoice", async () => {
