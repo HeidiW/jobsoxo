@@ -771,6 +771,9 @@ export const settings = pgTable("settings", {
   // The dashboard's "Set up your business" checklist stays until every step is
   // done or an admin dismisses it for the whole team.
   setupChecklistDismissed: boolean("setup_checklist_dismissed").default(false).notNull(),
+  // When first-run setup (company details + first client) was finished. Set
+  // once; until then the API refuses everything but the welcome screen's needs.
+  setupCompletedAt: timestamp("setup_completed_at"),
   // "How to pay" printed on invoices, emails and the pay page. Null means the
   // default copy in shared/payment-instructions.ts (ACH preferred).
   paymentInstructions: text("payment_instructions"),
@@ -897,7 +900,8 @@ export type InsertReminderLog = z.infer<typeof insertReminderLogSchema>;
 export type ReminderLog = typeof reminderLogs.$inferSelect;
 
 export const insertSettingsSchema = createInsertSchema(settings)
-  .omit({ id: true })
+  // setup_completed_at is stamped by the server (server/setup.ts), never sent.
+  .omit({ id: true, setupCompletedAt: true })
   .extend({
     taxRate: z.coerce.string().optional(),
     inboxSyncHour: z.number().int().min(0).max(23).optional().nullable(),

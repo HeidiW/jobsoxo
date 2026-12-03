@@ -193,7 +193,9 @@ export default function Welcome() {
               showCancel={false}
               onClose={() => {}}
               onSaved={async () => {
-                await queryClient.invalidateQueries({ queryKey: [SETUP_STATUS_URL] });
+                // The server refused everything else until now (the menu's
+                // badges, for one), so reload it all now that the app is open.
+                await queryClient.invalidateQueries();
                 setLocation("/", { replace: true });
                 // Open the Dashboard at the top, where the checklist shows what's next.
                 requestAnimationFrame(() => document.querySelector("main")?.scrollTo?.({ top: 0 }));

@@ -16,7 +16,7 @@ import { applyResendEvent, latestDeliveries, listDeliveries, refreshDeliveries, 
 import { registerNoteRoutes } from "./notes";
 import { registerScheduleEntryRoutes, scheduleEntriesByDay } from "./schedule-entries";
 import { registerEstimateRoutes } from "./estimates";
-import { registerSetupRoutes } from "./setup";
+import { registerSetupRoutes, requireSetup } from "./setup";
 import { jobBilling, stageSnapshot, StageError, type StageSnapshot } from "./invoice-billing";
 import type Stripe from "stripe";
 import { openPaymentDiscrepancies, reconcileWithStripe } from "./stripe-reconcile";
@@ -807,6 +807,12 @@ export async function registerRoutes(
     // Signed provider webhooks arrive without a JobsOxo session.
     if (req.path === "/gusto/webhook" || req.path === "/webhooks/resend" || req.path === "/webhooks/stripe") return next();
     return requireAuth(req, res, next);
+  });
+
+  // Until first-run setup is finished, only what the welcome screen needs.
+  app.use("/api", (req, res, next) => {
+    if (req.path === "/gusto/webhook" || req.path === "/webhooks/resend" || req.path === "/webhooks/stripe") return next();
+    return requireSetup(req, res, next);
   });
 
   registerNoteRoutes(app);

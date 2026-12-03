@@ -9,6 +9,10 @@ import session from "express-session";
 import { createServer } from "http";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
+import { overrideSetupGateForTests } from "./setup";
+
+// Most suites start from an empty database; the first-run lock has its own tests.
+overrideSetupGateForTests(true);
 import bcrypt from "bcryptjs";
 
 export async function buildTestApp() {

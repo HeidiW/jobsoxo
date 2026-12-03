@@ -4,6 +4,9 @@ import session from "express-session";
 import request from "supertest";
 import { createServer } from "http";
 import { registerRoutes } from "./routes";
+import { overrideSetupGateForTests } from "./setup";
+
+overrideSetupGateForTests(true);
 import { storage } from "./storage";
 
 // Each request acts as the user named in the x-test-user header.

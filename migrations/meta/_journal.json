@@ -155,6 +155,13 @@
       "when": 1796263077481,
       "tag": "0021_estimates",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796283722933,
+      "tag": "0022_setup_completed",
+      "breakpoints": true
     }
   ]
 }
