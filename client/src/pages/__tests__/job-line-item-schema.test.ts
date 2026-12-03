@@ -94,3 +94,30 @@ describe("job-line-items lineItemFormSchema — amount mismatch guard", () => {
     expect(result.success).toBe(true);
   });
 });
+
+describe("job-line-items lineItemFormSchema — estimate lines", () => {
+  const lump = { kind: "priced" as const, pricing: "lump" as const, category: "other" as const, description: "Painted GWB, primer and 2 coats", unit: "lump", quantity: "", rate: "", amount: "15000", isChangeOrder: false };
+  const messages = (input: unknown) => {
+    const result = lineItemFormSchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map((i) => i.message);
+  };
+
+  it("takes a lump sum without quantity or rate", () => {
+    expect(messages(lump)).toEqual([]);
+  });
+
+  it("needs a price on a priced line or an alternate", () => {
+    expect(messages({ ...lump, amount: "" })).toContain("Amount is required");
+    expect(messages({ ...lump, kind: "alternate", amount: "0" })).toContain("Amount must be greater than zero");
+  });
+
+  it("takes a range whose top is above the amount, and refuses one that isn't", () => {
+    expect(messages({ ...lump, amount: "6000", amountHigh: "8000" })).toEqual([]);
+    expect(messages({ ...lump, amount: "6000", amountHigh: "5000" })).toContain("Top of range must be more than the amount");
+  });
+
+  it("takes an included line or a note with no price", () => {
+    expect(messages({ ...lump, kind: "included", amount: "" })).toEqual([]);
+    expect(messages({ ...lump, kind: "note", amount: "", description: "Are we covering the railings?" })).toEqual([]);
+  });
+});

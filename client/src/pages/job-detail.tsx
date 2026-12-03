@@ -25,6 +25,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatScheduleDate } from "./scheduling-logic";
 import { lineItemProgressSummary } from "@shared/line-item-status";
+import { countsTowardTotal } from "@shared/estimate";
 
 interface InvoiceWithItems extends Invoice { lineItems: LineItem[] }
 interface JobDetail extends Job {
@@ -193,7 +194,8 @@ export default function JobDetail() {
   const outstanding = Number(job.outstandingBalance || 0);
   const totalChanges = allChangeOrders.reduce((sum, order) => sum + Number(order.amount || 0), 0);
   const pricedItems = (lineItems ?? []).filter((item) => !item.isChangeOrder);
-  const lineItemTotal = pricedItems.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  // Alternates, included lines and notes are on the estimate but not in the total.
+  const lineItemTotal = pricedItems.filter((item) => countsTowardTotal(item.kind)).reduce((sum, item) => sum + Number(item.amount || 0), 0);
   const progress = job.status === "completed" ? 100 : null;
   const refs = (job.referenceCodes as { label: string; code: string }[] | null | undefined) ?? [];
   const referenceCodes = refs.filter((item) => item.code?.trim());
@@ -328,7 +330,7 @@ export default function JobDetail() {
                     <span className="hidden text-right font-mono text-xs tabular-nums text-jx-ink-2 sm:block">{Number(item.quantity)}</span>
                     <span className="hidden truncate text-xs text-jx-ink-2 sm:block">{item.unit}</span>
                     <span className="hidden text-right font-mono text-xs tabular-nums text-jx-ink-2 sm:block">{money(item.rate)}</span>
-                    <span className="text-right font-mono text-sm font-medium tabular-nums text-jx-ink">{money(item.amount)}</span>
+                    <span className="text-right font-mono text-sm font-medium tabular-nums text-jx-ink">{item.kind === "included" ? "Included" : item.kind === "note" ? "—" : item.kind === "alternate" ? `Alt. ${money(item.amount)}` : money(item.amount)}</span>
                     <span className="col-span-2 -mt-1 text-xs text-jx-ink-3 sm:hidden">{Number(item.quantity)} {item.unit} · {money(item.rate)} / unit</span>
                   </div>)}
                   <div className="flex items-center justify-between border-t-2 border-jx-line px-3 pt-3">

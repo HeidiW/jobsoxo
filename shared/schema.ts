@@ -4,7 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { emailListSchema } from "./client-emails";
 import { LINE_ITEM_STATUSES } from "./line-item-status";
-import type { EstimateDocument } from "./estimate";
+import { LINE_ITEM_KINDS, type EstimateDocument } from "./estimate";
 import { INVOICE_STAGES, contractScopeLineSchema, stageBasisSchema, type ContractScopeLine, type StageBasis } from "@jobsoxo/staged-billing";
 
 // Decimal columns travel as strings, but forms often post a parsed number
@@ -224,11 +224,6 @@ export const lineItemsRelations = relations(lineItems, ({ one }) => ({
     references: [invoices.id],
   }),
 }));
-
-export const LINE_ITEM_KINDS = ["priced", "included", "alternate", "note"] as const;
-export type LineItemKind = (typeof LINE_ITEM_KINDS)[number];
-/** Kinds whose amount counts toward the job's total. */
-export const countsTowardTotal = (kind: string | null | undefined) => (kind ?? "priced") === "priced";
 
 const lineItemSchema = createInsertSchema(lineItems)
   .omit({ id: true })

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useParams, useLocation } from "wouter";
+import { useParams, useLocation, Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,6 +54,9 @@ import {
   FileText,
   PanelRightClose,
   PanelRightOpen,
+  ArrowUp,
+  ArrowDown,
+  FileDown,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -62,30 +65,62 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { Job, Client, LineItem } from "@shared/schema";
+import { LINE_ITEM_KINDS, countsTowardTotal, type LineItemKind } from "@shared/estimate";
+
+const LINE_KIND_LABELS: Record<LineItemKind, { label: string; hint: string }> = {
+  priced: { label: "Priced item", hint: "Counts toward the job total." },
+  included: { label: "Included, no separate price", hint: "Listed as scope; its cost is in another price, like a section total." },
+  alternate: { label: "Alternate", hint: "Offered at its own price; not added to the total." },
+  note: { label: "Note", hint: "A question, exclusion or condition. No price." },
+};
+
+/** Checks one value with a field validator and copies its message onto the form. */
+function checkField(schema: z.ZodTypeAny, value: unknown, path: string, ctx: z.RefinementCtx) {
+  const result = schema.safeParse(value);
+  if (!result.success) ctx.addIssue({ code: z.ZodIssueCode.custom, message: result.error.issues[0].message, path: [path] });
+  return result.success;
+}
 
 export const lineItemFormSchema = z
   .object({
+    kind: z.enum(LINE_ITEM_KINDS).default("priced"),
+    // A lump sum is one price for the item; "rate" is quantity × rate.
+    pricing: z.enum(["lump", "rate"]).default("rate"),
+    section: z.string().optional(),
+    refs: z.string().optional(),
     category: z.enum(["materials", "labor", "square_footage", "other"]),
     description: z.string().min(1, "Description is required"),
-    quantity: positiveNumericField("Quantity"),
+    quantity: z.string(),
     unit: z.string().min(1, "Unit is required"),
-    rate: positiveNumericField("Rate"),
-    amount: positiveNumericField("Amount"),
+    rate: z.string(),
+    amount: z.string(),
+    amountHigh: z.string().optional(),
     isChangeOrder: z.boolean().default(false),
     changeOrderReason: z.string().optional(),
   })
   .superRefine((data, ctx) => {
-    const qty = parseFloat(data.quantity);
-    const rate = parseFloat(data.rate);
+    if (data.kind === "included" || data.kind === "note") return;
+    if (data.pricing === "rate") {
+      const okQty = checkField(positiveNumericField("Quantity"), data.quantity, "quantity", ctx);
+      const okRate = checkField(positiveNumericField("Rate"), data.rate, "rate", ctx);
+      if (!okQty || !okRate) return;
+    }
+    if (!checkField(positiveNumericField("Amount"), data.amount, "amount", ctx)) return;
     const amount = parseFloat(data.amount);
-    if (!isNaN(qty) && !isNaN(rate) && !isNaN(amount)) {
-      const expected = qty * rate;
+    if (data.pricing === "rate") {
+      const expected = parseFloat(data.quantity) * parseFloat(data.rate);
       if (Math.abs(amount - expected) > 0.001) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: `Amount must equal quantity × rate (expected ${expected.toFixed(2)}, got ${amount.toFixed(2)})`,
           path: ["amount"],
         });
+      }
+    }
+    if (data.amountHigh?.trim()) {
+      const high = parseFloat(data.amountHigh);
+      if (isNaN(high) || !(high > amount)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Top of range must be more than the amount", path: ["amountHigh"] });
       }
     }
   });
@@ -102,9 +137,12 @@ interface PreviewInfo {
   isChangeOrder: boolean;
 }
 
+const isLumpSum = (item: LineItem) => item.unit === "lump" || (Number(item.quantity) === 1 && Number(item.rate) === Number(item.amount) && item.unit === "flat");
+
 function LineItemForm({
   jobId,
   lineItem,
+  sections,
   onSuccess,
   onClose,
   onPreviewChange,
@@ -113,6 +151,7 @@ function LineItemForm({
 }: {
   jobId: string;
   lineItem?: LineItem;
+  sections: string[];
   onSuccess: () => void;
   onClose: () => void;
   onPreviewChange?: (info: PreviewInfo | null) => void;
@@ -121,27 +160,45 @@ function LineItemForm({
 }) {
   const { toast } = useToast();
   const isEdit = !!lineItem;
+  const savedKind = (lineItem?.kind as LineItemKind | undefined) ?? "priced";
+  const savedPriced = savedKind === "priced" || savedKind === "alternate";
 
   const form = useForm<LineItemFormValues>({
     resolver: zodResolver(lineItemFormSchema),
     defaultValues: {
-      category: (lineItem?.category as LineItemFormValues["category"]) || "labor",
+      kind: savedKind,
+      // New lines start as a lump sum, which is how estimates are written.
+      pricing: !lineItem || !savedPriced || isLumpSum(lineItem) ? "lump" : "rate",
+      section: lineItem?.section || "",
+      refs: lineItem?.refs || "",
+      category: (lineItem?.category as LineItemFormValues["category"]) || "other",
       description: lineItem?.description || "",
-      quantity: lineItem?.quantity?.toString() || "",
-      unit: lineItem?.unit || "hours",
-      rate: lineItem?.rate?.toString() || "",
-      amount: lineItem?.amount?.toString() || "",
+      quantity: lineItem && savedPriced && !isLumpSum(lineItem) ? lineItem.quantity.toString() : "",
+      unit: lineItem && savedPriced && !isLumpSum(lineItem) ? lineItem.unit : "sqft",
+      rate: lineItem && savedPriced && !isLumpSum(lineItem) ? lineItem.rate.toString() : "",
+      amount: lineItem && savedPriced ? lineItem.amount.toString() : "",
+      amountHigh: lineItem?.amountHigh?.toString() || "",
       isChangeOrder: lineItem?.isChangeOrder || false,
       changeOrderReason: lineItem?.changeOrderReason || "",
     },
   });
 
+  const kind = form.watch("kind");
+  const pricing = form.watch("pricing");
   const isChangeOrder = form.watch("isChangeOrder");
   const watchedQuantity = form.watch("quantity");
   const watchedRate = form.watch("rate");
+  const watchedAmount = form.watch("amount");
   const watchedCategory = form.watch("category");
+  const [showRange, setShowRange] = useState(!!lineItem?.amountHigh);
+  const hasPrice = kind === "priced" || kind === "alternate";
 
   const computedAmount = (() => {
+    if (!hasPrice) return 0;
+    if (pricing === "lump") {
+      const a = parseFloat(watchedAmount);
+      return isNaN(a) || !isFinite(a) || a < 0 ? 0 : a;
+    }
     const q = parseFloat(watchedQuantity);
     const r = parseFloat(watchedRate);
     if (isNaN(q) || isNaN(r) || !isFinite(q) || !isFinite(r)) return 0;
@@ -150,24 +207,27 @@ function LineItemForm({
   })();
 
   useEffect(() => {
-    if (computedAmount > 0) {
+    if (pricing === "rate" && computedAmount > 0) {
       form.setValue("amount", computedAmount.toFixed(2), { shouldValidate: true });
     }
-  }, [computedAmount, form]);
+  }, [pricing, computedAmount, form]);
 
-  const savedAmount = isEdit ? Number(lineItem.amount) : 0;
+  // Only priced lines move the job total; alternates and notes don't.
+  const counted = kind === "priced";
+  const savedAmount = isEdit && countsTowardTotal(lineItem.kind) ? Number(lineItem.amount) : 0;
+  const delta = (counted ? computedAmount : 0) - savedAmount;
 
-  const runningTotal = (savedTotal ?? 0) + (isEdit ? computedAmount - savedAmount : computedAmount);
+  const runningTotal = (savedTotal ?? 0) + delta;
 
   useEffect(() => {
     if (onPreviewChange) {
       onPreviewChange({
-        delta: computedAmount - savedAmount,
+        delta,
         category: watchedCategory,
         isChangeOrder,
       });
     }
-  }, [computedAmount, savedAmount, watchedCategory, isChangeOrder, onPreviewChange]);
+  }, [delta, watchedCategory, isChangeOrder, onPreviewChange]);
 
   useEffect(() => {
     return () => {
@@ -177,12 +237,23 @@ function LineItemForm({
 
   const mutation = useMutation({
     mutationFn: async (data: LineItemFormValues) => {
+      const priced = data.kind === "priced" || data.kind === "alternate";
+      const byRate = priced && data.pricing === "rate";
+      const amount = priced ? parseFloat(data.amount) : 0;
       const payload = {
-        ...data,
         jobId,
-        quantity: parseFloat(data.quantity),
-        rate: parseFloat(data.rate),
-        amount: parseFloat(data.amount),
+        kind: data.kind,
+        section: data.section?.trim() || null,
+        refs: data.refs?.trim() || null,
+        category: priced ? data.category : "other",
+        description: data.description,
+        quantity: byRate ? parseFloat(data.quantity) : 1,
+        unit: byRate ? data.unit : "lump",
+        rate: byRate ? parseFloat(data.rate) : amount,
+        amount,
+        amountHigh: priced && showRange && data.amountHigh?.trim() ? parseFloat(data.amountHigh) : null,
+        isChangeOrder: data.kind === "priced" ? data.isChangeOrder : false,
+        changeOrderReason: data.kind === "priced" && data.isChangeOrder ? data.changeOrderReason : null,
       };
 
       const url = isEdit ? `/api/line-items/${lineItem.id}` : "/api/line-items";
@@ -230,51 +301,55 @@ function LineItemForm({
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col flex-1 min-h-0">
         <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-1">
+          <FormField
+            control={form.control}
+            name="kind"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Type</FormLabel>
+                <Select onValueChange={field.onChange} value={field.value}>
+                  <FormControl>
+                    <SelectTrigger data-testid="select-line-kind">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {LINE_ITEM_KINDS.map((value) => (
+                      <SelectItem key={value} value={value}>{LINE_KIND_LABELS[value].label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{LINE_KIND_LABELS[kind].hint}</p>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           <div className="grid grid-cols-2 gap-4">
             <FormField
               control={form.control}
-              name="category"
+              name="section"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Category</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger data-testid="select-line-category">
-                        <SelectValue />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="materials">Materials</SelectItem>
-                      <SelectItem value="labor">Labor</SelectItem>
-                      <SelectItem value="square_footage">Square Footage</SelectItem>
-                      <SelectItem value="other">Other</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <FormLabel>Section <span className="font-normal text-muted-foreground">(optional)</span></FormLabel>
+                  <FormControl>
+                    <Input placeholder="Paint: front of house" list="line-item-sections" {...field} data-testid="input-line-section" />
+                  </FormControl>
+                  <datalist id="line-item-sections">
+                    {sections.map((name) => <option key={name} value={name} />)}
+                  </datalist>
                   <FormMessage />
                 </FormItem>
               )}
             />
             <FormField
               control={form.control}
-              name="unit"
+              name="refs"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Unit</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger data-testid="select-line-unit">
-                        <SelectValue />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="hours">Hours</SelectItem>
-                      <SelectItem value="each">Each</SelectItem>
-                      <SelectItem value="sqft">Sq Ft</SelectItem>
-                      <SelectItem value="gallon">Gallon</SelectItem>
-                      <SelectItem value="linear_ft">Linear Ft</SelectItem>
-                      <SelectItem value="flat">Flat Rate</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <FormLabel>Spec code <span className="font-normal text-muted-foreground">(optional)</span></FormLabel>
+                  <FormControl>
+                    <Input placeholder="P-01" {...field} data-testid="input-line-refs" />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
@@ -287,78 +362,196 @@ function LineItemForm({
               <FormItem>
                 <FormLabel>Description</FormLabel>
                 <FormControl>
-                  <Input placeholder="Interior wall painting" {...field} data-testid="input-line-description" />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <div className="grid grid-cols-2 gap-4">
-            <FormField
-              control={form.control}
-              name="quantity"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Quantity</FormLabel>
-                  <FormControl>
-                    <Input type="number" step="0.01" placeholder="10" {...field} data-testid="input-line-quantity" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="rate"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Rate ($)</FormLabel>
-                  <FormControl>
-                    <Input type="number" step="0.01" placeholder="45.00" {...field} data-testid="input-line-rate" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-          <FormField
-            control={form.control}
-            name="amount"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Amount ($)</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    placeholder="0.00"
+                  <Textarea
+                    rows={3}
+                    placeholder={kind === "note" ? "PT-05 calls for removal of shop primers. Are we covering this?" : "Painted GWB, straight edge levelled, primer and 2 coats finish"}
                     {...field}
-                    data-testid="input-line-amount"
+                    data-testid="input-line-description"
                   />
                 </FormControl>
                 <FormMessage />
               </FormItem>
             )}
           />
-          <FormField
-            control={form.control}
-            name="isChangeOrder"
-            render={({ field }) => (
-              <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                <FormControl>
-                  <Checkbox
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                    data-testid="checkbox-change-order"
+          {hasPrice && (
+            <>
+              <FormField
+                control={form.control}
+                name="pricing"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Price as</FormLabel>
+                    <div className="grid grid-cols-2 gap-2" role="radiogroup">
+                      {([["lump", "Lump sum"], ["rate", "Quantity × rate"]] as const).map(([value, label]) => (
+                        <Button
+                          key={value}
+                          type="button"
+                          role="radio"
+                          aria-checked={field.value === value}
+                          variant={field.value === value ? "default" : "outline"}
+                          onClick={() => field.onChange(value)}
+                          data-testid={`button-pricing-${value}`}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </FormItem>
+                )}
+              />
+              {pricing === "rate" && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="category"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Category</FormLabel>
+                          <Select onValueChange={field.onChange} value={field.value}>
+                            <FormControl>
+                              <SelectTrigger data-testid="select-line-category">
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="materials">Materials</SelectItem>
+                              <SelectItem value="labor">Labor</SelectItem>
+                              <SelectItem value="square_footage">Square Footage</SelectItem>
+                              <SelectItem value="other">Other</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="unit"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Unit</FormLabel>
+                          <Select onValueChange={field.onChange} value={field.value}>
+                            <FormControl>
+                              <SelectTrigger data-testid="select-line-unit">
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="hours">Hours</SelectItem>
+                              <SelectItem value="each">Each</SelectItem>
+                              <SelectItem value="sqft">Sq Ft</SelectItem>
+                              <SelectItem value="gallon">Gallon</SelectItem>
+                              <SelectItem value="linear_ft">Linear Ft</SelectItem>
+                              <SelectItem value="flat">Flat Rate</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="quantity"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Quantity</FormLabel>
+                          <FormControl>
+                            <Input type="number" step="0.01" placeholder="10" {...field} data-testid="input-line-quantity" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="rate"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Rate ($)</FormLabel>
+                          <FormControl>
+                            <Input type="number" step="0.01" placeholder="45.00" {...field} data-testid="input-line-rate" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                </>
+              )}
+              <div className="grid grid-cols-2 gap-4">
+                <FormField
+                  control={form.control}
+                  name="amount"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{showRange ? "From ($)" : "Amount ($)"}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          placeholder="0.00"
+                          readOnly={pricing === "rate"}
+                          {...field}
+                          data-testid="input-line-amount"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                {showRange && (
+                  <FormField
+                    control={form.control}
+                    name="amountHigh"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>To ($)</FormLabel>
+                        <FormControl>
+                          <Input type="number" step="0.01" placeholder="0.00" {...field} data-testid="input-line-amount-high" />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
                   />
-                </FormControl>
-                <div className="space-y-1 leading-none">
-                  <FormLabel>This is a change order</FormLabel>
-                </div>
-              </FormItem>
-            )}
-          />
-          {isChangeOrder && (
+                )}
+              </div>
+              <div className="flex flex-row items-start space-x-3 space-y-0">
+                <Checkbox
+                  id="line-item-range"
+                  checked={showRange}
+                  onCheckedChange={(checked) => setShowRange(checked === true)}
+                  data-testid="checkbox-price-range"
+                />
+                <label htmlFor="line-item-range" className="text-sm font-medium leading-none">
+                  Price range (e.g. $6,000 – $8,000 depending on detail)
+                </label>
+              </div>
+            </>
+          )}
+          {kind === "priced" && (
+            <FormField
+              control={form.control}
+              name="isChangeOrder"
+              render={({ field }) => (
+                <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                  <FormControl>
+                    <Checkbox
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                      data-testid="checkbox-change-order"
+                    />
+                  </FormControl>
+                  <div className="space-y-1 leading-none">
+                    <FormLabel>This is a change order</FormLabel>
+                  </div>
+                </FormItem>
+              )}
+            />
+          )}
+          {kind === "priced" && isChangeOrder && (
             <FormField
               control={form.control}
               name="changeOrderReason"
@@ -382,7 +575,7 @@ function LineItemForm({
           >
             <span className="text-sm text-muted-foreground">Running total</span>
             <span
-              className={`text-base font-mono font-semibold transition-colors ${computedAmount > 0 ? "text-primary" : ""}`}
+              className={`text-base font-mono font-semibold transition-colors ${delta !== 0 ? "text-primary" : ""}`}
               data-testid="text-running-total"
             >
               {new Intl.NumberFormat("en-US", {
@@ -466,7 +659,41 @@ export default function JobLineItems() {
     { key: "other", label: "Other" },
   ] as const;
 
-  const savedByCategory = (lineItems ?? []).reduce<Record<string, number>>(
+  // Alternates, included lines and notes don't add to the job's total.
+  const countedItems = (lineItems ?? []).filter((item) => countsTowardTotal(item.kind));
+  const savedTotal = countedItems.reduce((sum, item) => sum + Number(item.amount), 0);
+  const sections = Array.from(new Set((lineItems ?? []).map((item) => item.section?.trim()).filter((name): name is string => !!name)));
+
+  const reorderMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const res = await apiRequest("PUT", `/api/jobs/${id}/line-items/order`, { ids });
+      return res.json();
+    },
+    onSuccess: (items: LineItem[]) => {
+      queryClient.setQueryData(["/api/jobs", id, "line-items"], items);
+    },
+    onError: (error: Error) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/jobs", id, "line-items"] });
+      toast({ title: "Couldn't move the item", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const moveItem = (index: number, offset: -1 | 1) => {
+    if (!lineItems) return;
+    const ids = lineItems.map((item) => item.id);
+    const target = index + offset;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    reorderMutation.mutate(ids);
+  };
+
+  const priceText = (item: LineItem) => {
+    if (item.kind === "included") return "Included";
+    if (item.kind === "note") return "—";
+    return item.amountHigh ? `${formatCurrency(item.amount)} – ${formatCurrency(item.amountHigh)}` : formatCurrency(item.amount);
+  };
+
+  const savedByCategory = countedItems.reduce<Record<string, number>>(
     (acc, item) => {
       if (!item.isChangeOrder) {
         const key = item.category as string;
@@ -478,12 +705,12 @@ export default function JobLineItems() {
   );
 
   const changeOrderTotal =
-    (lineItems ?? [])
+    countedItems
       .filter((item) => item.isChangeOrder)
       .reduce((sum, item) => sum + Number(item.amount), 0);
 
   const previewDelta = previewInfo?.delta ?? 0;
-  const total = (lineItems?.reduce((sum, item) => sum + Number(item.amount), 0) || 0) + previewDelta;
+  const total = savedTotal + previewDelta;
 
   const isLoading = jobLoading || itemsLoading;
 
@@ -538,7 +765,13 @@ export default function JobLineItems() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" asChild>
+            <Link href={`/jobs/${id}/estimate`} data-testid="button-open-estimate">
+              <FileDown className="h-4 w-4 mr-2" />
+              Estimate
+            </Link>
+          </Button>
           <Button variant="outline" asChild>
             <a href={`/invoices/new?jobId=${id}`} data-testid="button-create-invoice-from-items">
               <FileText className="h-4 w-4 mr-2" />
@@ -565,6 +798,7 @@ export default function JobLineItems() {
               <LineItemForm
                 jobId={id!}
                 lineItem={editingItem || undefined}
+                sections={sections}
                 onSuccess={() => {}}
                 onClose={() => {
                   setIsDialogOpen(false);
@@ -572,7 +806,7 @@ export default function JobLineItems() {
                   setPreviewInfo(null);
                 }}
                 onPreviewChange={(info) => setPreviewInfo(info)}
-                savedTotal={(lineItems ?? []).reduce((sum, item) => sum + Number(item.amount), 0)}
+                savedTotal={savedTotal}
                 sidebarOpen={sidebarOpen}
               />
             </DialogContent>
@@ -620,15 +854,36 @@ export default function JobLineItems() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {lineItems.map((item) => (
-                        <TableRow key={item.id} className="hover-elevate">
+                      {lineItems.map((item, index) => {
+                        const section = item.section?.trim() || null;
+                        const startsSection = section !== null && section !== (lineItems[index - 1]?.section?.trim() || null);
+                        const byRate = Number(item.quantity) > 0 && item.unit !== "lump" && item.kind !== "included" && item.kind !== "note";
+                        return [
+                          startsSection && (
+                            <TableRow key={`section-${item.id}`} className="hover:bg-transparent" data-testid={`row-section-${index}`}>
+                              <TableCell colSpan={5} className="pt-4 pb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                                {section}
+                              </TableCell>
+                            </TableRow>
+                          ),
+                          <TableRow key={item.id} className="hover-elevate" data-testid={`row-line-item-${item.id}`}>
                           <TableCell>
                             <div className="flex flex-col gap-1">
-                              <span className="font-medium">{item.description}</span>
+                              <span className={`whitespace-pre-line ${item.kind === "note" ? "italic text-muted-foreground" : "font-medium"}`}>
+                                {item.refs && <span className="font-mono text-xs mr-2 text-muted-foreground">{item.refs}</span>}
+                                {item.description}
+                              </span>
                               <div className="flex gap-1">
-                                <Badge variant="secondary" className="text-xs">
-                                  {item.category.replace("_", " ")}
-                                </Badge>
+                                {item.kind !== "note" && item.kind !== "included" && (
+                                  <Badge variant="secondary" className="text-xs">
+                                    {item.category.replace("_", " ")}
+                                  </Badge>
+                                )}
+                                {item.kind !== "priced" && (
+                                  <Badge variant="outline" className="text-xs" data-testid={`badge-kind-${item.id}`}>
+                                    {LINE_KIND_LABELS[item.kind as LineItemKind]?.label.split(",")[0] ?? item.kind}
+                                  </Badge>
+                                )}
                                 {item.isChangeOrder && (
                                   <Badge variant="outline" className="text-xs">
                                     Change Order
@@ -638,13 +893,13 @@ export default function JobLineItems() {
                             </div>
                           </TableCell>
                           <TableCell className="font-mono text-sm">
-                            {!Number(item.quantity) ? "—" : `${Number(item.quantity)} ${item.unit}`}
+                            {byRate ? `${Number(item.quantity)} ${item.unit}` : item.kind === "priced" || item.kind === "alternate" ? "Lump sum" : "—"}
                           </TableCell>
                           <TableCell className="font-mono text-sm">
-                            {formatCurrency(item.rate)}
+                            {byRate ? formatCurrency(item.rate) : ""}
                           </TableCell>
-                          <TableCell className="text-right font-mono font-medium">
-                            {formatCurrency(item.amount)}
+                          <TableCell className={`text-right font-mono font-medium whitespace-nowrap ${item.kind === "alternate" ? "text-muted-foreground" : ""}`} data-testid={`text-line-price-${item.id}`}>
+                            {priceText(item)}
                           </TableCell>
                           <TableCell>
                             <DropdownMenu>
@@ -665,6 +920,22 @@ export default function JobLineItems() {
                                   Edit
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                  disabled={index === 0 || reorderMutation.isPending}
+                                  onClick={() => moveItem(index, -1)}
+                                  data-testid={`button-move-up-${item.id}`}
+                                >
+                                  <ArrowUp className="h-4 w-4 mr-2" />
+                                  Move up
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  disabled={index === lineItems.length - 1 || reorderMutation.isPending}
+                                  onClick={() => moveItem(index, 1)}
+                                  data-testid={`button-move-down-${item.id}`}
+                                >
+                                  <ArrowDown className="h-4 w-4 mr-2" />
+                                  Move down
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
                                   onClick={() => deleteMutation.mutate(item.id)}
                                   className="text-destructive"
                                   data-testid={`button-delete-item-${item.id}`}
@@ -675,8 +946,9 @@ export default function JobLineItems() {
                               </DropdownMenuContent>
                             </DropdownMenu>
                           </TableCell>
-                        </TableRow>
-                      ))}
+                        </TableRow>,
+                        ];
+                      })}
                     </TableBody>
                   </Table>
                 </div>

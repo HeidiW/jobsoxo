@@ -8,8 +8,16 @@
 // always on record.
 import { z } from "zod";
 
-export const ESTIMATE_LINE_KINDS = ["priced", "included", "alternate", "note"] as const;
-export type EstimateLineKind = (typeof ESTIMATE_LINE_KINDS)[number];
+// How a job line reads on an estimate: priced counts toward the job total;
+// included is scope covered by another price; alternate is offered at its
+// own price but not counted; note is text only (a question or exclusion).
+export const LINE_ITEM_KINDS = ["priced", "included", "alternate", "note"] as const;
+export type LineItemKind = (typeof LINE_ITEM_KINDS)[number];
+/** Kinds whose amount counts toward the job's total. */
+export const countsTowardTotal = (kind: string | null | undefined) => (kind ?? "priced") === "priced";
+
+const ESTIMATE_LINE_KINDS = LINE_ITEM_KINDS;
+export type EstimateLineKind = LineItemKind;
 
 export interface EstimateLine {
   kind: EstimateLineKind;
