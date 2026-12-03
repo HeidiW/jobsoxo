@@ -54,6 +54,8 @@ export const estimateOptionsSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date").optional(),
   presentedTo: z.string().trim().max(1000).nullable().optional(),
   showTotal: z.boolean().optional(),
+  /** The browser's local today, used when a new version needs a date and none was chosen. */
+  today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 export type EstimateOptions = z.infer<typeof estimateOptionsSchema>;
 
@@ -73,7 +75,7 @@ export function defaultEstimateTitle(jobTitle: string, version: number) {
 }
 
 /** Builds the document from the job's own line items, in their saved order. Change orders aren't part of an estimate. */
-export function buildEstimateDocument(source: EstimateSource, options: Required<Pick<EstimateOptions, "date">> & EstimateOptions & { version: number }): EstimateDocument {
+export function buildEstimateDocument(source: EstimateSource, options: Required<Pick<EstimateOptions, "date">> & Omit<EstimateOptions, "today"> & { version: number }): EstimateDocument {
   const ordered = source.lines
     .filter((line) => !line.isChangeOrder)
     .map((line, index) => ({ line, index }))

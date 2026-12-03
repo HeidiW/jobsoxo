@@ -52,6 +52,25 @@ describe("estimates", () => {
     expect(list[1].total).toBe(56400);
   });
 
+  it("keeps a chosen title and the saved date: re-downloading later reuses the version, a real change dates the next one today", async () => {
+    const first = (await request(app).post(`/api/jobs/${jobId}/estimates`).send({ date: "2026-11-12", title: "Pricing for Nadia's, phase 2" }).expect(201)).body;
+
+    // Weeks later, nothing changed: same version, same date, same title.
+    const later = (await request(app).post(`/api/jobs/${jobId}/estimate/preview`).send({ today: "2026-12-03" }).expect(200)).body;
+    expect(later.savedAs?.id).toBe(first.id);
+    expect(later.document).toMatchObject({ version: 1, date: "2026-11-12", title: "Pricing for Nadia's, phase 2" });
+    expect((await request(app).post(`/api/jobs/${jobId}/estimates`).send({ today: "2026-12-03" }).expect(201)).body.id).toBe(first.id);
+
+    // The pricing changes: version 2, dated today, still under the chosen title.
+    await request(app).post("/api/line-items").send({ jobId, category: "other", description: "Wall covering", quantity: 1, unit: "lump", rate: 5600, amount: 5600 }).expect(201);
+    const second = (await request(app).post(`/api/jobs/${jobId}/estimates`).send({ today: "2026-12-03" }).expect(201)).body;
+    expect(second).toMatchObject({ version: 2, date: "2026-12-03", title: "Pricing for Nadia's, phase 2" });
+
+    // Clearing the title goes back to the default for the version.
+    const cleared = (await request(app).post(`/api/jobs/${jobId}/estimate/preview`).send({ today: "2026-12-03", title: "" }).expect(200)).body;
+    expect(cleared.document.title).toBe("Revised pricing for Nadia's");
+  });
+
   it("downloads a saved version as PDF and Word", async () => {
     const saved = (await request(app).post(`/api/jobs/${jobId}/estimates`).send({ date: "2026-11-28", showTotal: true }).expect(201)).body;
     const pdf = await request(app).get(`/api/estimates/${saved.id}/file.pdf`).buffer(true).parse((res, done) => { const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c)); res.on("end", () => done(null, Buffer.concat(chunks))); }).expect(200);

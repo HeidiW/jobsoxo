@@ -143,16 +143,19 @@ export default function JobEstimate() {
   const { id } = useParams<{ id: string }>();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(() => localToday());
-  // Undefined until edited, so the server can carry "Presented to" over from the last version.
+  // Each field stays undefined until edited, so the server can carry the title,
+  // "Presented to" and show-total over from the last version, and keep its
+  // date when nothing changed (a new version is dated today).
+  const [title, setTitle] = useState<string | undefined>(undefined);
+  const [date, setDate] = useState<string | undefined>(undefined);
   const [presentedTo, setPresentedTo] = useState<string | undefined>(undefined);
   const [showTotal, setShowTotal] = useState<boolean | undefined>(undefined);
   const [sendOpen, setSendOpen] = useState(false);
 
   const options: EstimateOptions = {
-    date,
-    ...(title.trim() ? { title: title.trim() } : {}),
+    today: localToday(),
+    ...(date !== undefined ? { date } : {}),
+    ...(title !== undefined ? { title: title.trim() } : {}),
     ...(presentedTo !== undefined ? { presentedTo } : {}),
     ...(showTotal !== undefined ? { showTotal } : {}),
   };
@@ -235,11 +238,11 @@ export default function JobEstimate() {
             <CardContent className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="estimate-title">Title</Label>
-                <Input id="estimate-title" placeholder={job ? defaultEstimateTitle(job.title, nextVersion) : ""} value={title} onChange={(event) => setTitle(event.target.value)} data-testid="input-estimate-title" />
+                <Input id="estimate-title" placeholder={job ? defaultEstimateTitle(job.title, nextVersion) : ""} value={title ?? doc?.title ?? ""} onChange={(event) => setTitle(event.target.value)} data-testid="input-estimate-title" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="estimate-date">Date</Label>
-                <Input id="estimate-date" type="date" value={date} onChange={(event) => event.target.value && setDate(event.target.value)} data-testid="input-estimate-date" />
+                <Input id="estimate-date" type="date" value={date ?? doc?.date ?? localToday()} onChange={(event) => event.target.value && setDate(event.target.value)} data-testid="input-estimate-date" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="estimate-presented-to">Presented to</Label>
@@ -250,7 +253,11 @@ export default function JobEstimate() {
                 Show a grand total
               </label>
               <p className="text-xs text-muted-foreground" data-testid="text-estimate-version">
-                {preview.data?.savedAs ? `Matches version ${preview.data.savedAs.version}, already saved.` : `Downloading or sending saves this as version ${nextVersion}.`}
+                {preview.data?.savedAs
+                  ? `Same as version ${preview.data.savedAs.version}. Downloading or sending uses that version; nothing new is saved.`
+                  : nextVersion > 1
+                    ? `Changed since version ${nextVersion - 1}. Downloading or sending saves version ${nextVersion}.`
+                    : "Downloading or sending saves this as version 1."}
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="outline" disabled={busy || !doc} onClick={() => exportMutation.mutate("pdf")} data-testid="button-download-pdf">

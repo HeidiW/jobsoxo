@@ -9,7 +9,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
 import { clients, estimates, jobs, lineItems, type Estimate } from "@shared/schema";
-import { buildEstimateDocument, estimateFileName, estimateOptionsSchema, sameEstimateContent, type EstimateDocument, type EstimateOptions } from "@shared/estimate";
+import { buildEstimateDocument, defaultEstimateTitle, estimateFileName, estimateOptionsSchema, sameEstimateContent, type EstimateDocument, type EstimateOptions } from "@shared/estimate";
 import { dedupeEmails } from "@shared/client-emails";
 import { businessDay } from "./business-time";
 import { renderEstimateDocx, renderEstimatePdf } from "./estimate-files";
@@ -26,8 +26,19 @@ function clientLine(client: { name: string; address: string | null; city: string
   return [client.name, client.address, place].filter(Boolean).join(", ");
 }
 
-/** The document as it would read now, for a given version number. */
-async function draftDocument(jobId: string, options: EstimateOptions, version: number, previous?: Estimate) {
+/** A title someone chose (not the default "Pricing for…" the version would get anyway). */
+function chosenTitle(previous: Estimate | undefined) {
+  if (!previous) return undefined;
+  const doc = previous.document;
+  return doc.title !== defaultEstimateTitle(doc.project.name, previous.version) ? doc.title : undefined;
+}
+
+/**
+ * The document as it would read now, for a given version number. Unless told
+ * otherwise, a chosen title and "Presented to" carry over from the last
+ * version; the date is the one given, else `fallbackDate`.
+ */
+async function draftDocument(jobId: string, options: EstimateOptions, version: number, previous: Estimate | undefined, fallbackDate: string) {
   const job = await storage.getJob(jobId);
   if (!job) return null;
   const [client, settings, lines] = await Promise.all([
@@ -35,29 +46,38 @@ async function draftDocument(jobId: string, options: EstimateOptions, version: n
     storage.getSettings(),
     db.select().from(lineItems).where(and(eq(lineItems.jobId, jobId), isNull(lineItems.invoiceId))),
   ]);
-  // Unless told otherwise, "Presented to" carries over from the last version, then falls back to the client.
   const presentedTo = options.presentedTo !== undefined ? options.presentedTo : previous?.document.presentedTo ?? (client ? clientLine(client) : null);
+  const { today: _today, ...rest } = options;
   return buildEstimateDocument(
     {
       company: settings ? { name: settings.companyName, address: settings.companyAddress, phone: settings.companyPhone, email: settings.companyEmail } : null,
       job: { title: job.title, address: job.address },
       lines,
     },
-    { ...options, presentedTo, showTotal: options.showTotal ?? previous?.document.showTotal ?? false, date: options.date ?? businessDay(), version },
+    {
+      ...rest,
+      title: options.title !== undefined ? options.title : chosenTitle(previous),
+      presentedTo,
+      showTotal: options.showTotal ?? previous?.document.showTotal ?? false,
+      date: options.date ?? fallbackDate,
+      version,
+    },
   );
 }
 
 /**
  * The document to save: the last version again if nothing changed (so a
- * re-download or re-send doesn't make a new version), otherwise the next one.
+ * re-download or re-send on a later day doesn't make a new version; its date
+ * stays), otherwise the next one, dated today unless a date was chosen.
  */
 async function documentToSave(jobId: string, options: EstimateOptions) {
+  const today = options.today ?? businessDay();
   const previous = await latestEstimate(jobId);
   if (previous) {
-    const again = await draftDocument(jobId, options, previous.version, previous);
+    const again = await draftDocument(jobId, options, previous.version, previous, previous.document.date);
     if (again && sameEstimateContent(again, previous.document)) return { reuse: previous, document: again };
   }
-  const document = await draftDocument(jobId, options, (previous?.version ?? 0) + 1, previous);
+  const document = await draftDocument(jobId, options, (previous?.version ?? 0) + 1, previous, today);
   return { reuse: null, document };
 }
 

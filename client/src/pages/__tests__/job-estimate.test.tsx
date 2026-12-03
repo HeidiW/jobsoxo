@@ -16,7 +16,7 @@ const lines = [
 ];
 const docFor = (body: Record<string, unknown>, version = 1) => buildEstimateDocument(
   { company: { name: "Conor Foy Painting", address: "416 Wilson Avenue, Brooklyn 11221" }, job: { title: "Nadia's", address: "555 Greenwich St NY 10014" }, lines },
-  { date: String(body.date), version, title: body.title as string | undefined, showTotal: (body.showTotal as boolean | undefined) ?? false, presentedTo: (body.presentedTo as string | undefined) ?? "MG and Company" },
+  { date: String(body.date ?? body.today), version, title: body.title as string | undefined, showTotal: (body.showTotal as boolean | undefined) ?? false, presentedTo: (body.presentedTo as string | undefined) ?? "MG and Company" },
 );
 const summary = { id: "est-1", version: 1, title: "Pricing for Nadia's", date: "2026-11-28", total: 56400, totalHigh: null, showTotal: false, sentAt: null, sentTo: [], acceptedAt: null, createdAt: "2026-11-28T15:00:00Z" };
 
@@ -48,7 +48,7 @@ describe("JobEstimate", () => {
   it("previews today's estimate the way the client will read it", async () => {
     mount();
     const preview = await screen.findByTestId("estimate-preview");
-    expect(calls.find((call) => call.url.endsWith("/estimate/preview"))?.body).toMatchObject({ date: localToday() });
+    expect(calls.find((call) => call.url.endsWith("/estimate/preview"))?.body).toEqual({ today: localToday() });
     expect(within(preview).getByTestId("estimate-title")).toHaveTextContent("Pricing for Nadia's");
     expect(preview).toHaveTextContent("PT-1 Kitchen and BOH, Ben Moore HP pre catalysed");
     expect(preview).toHaveTextContent("$7,400");
@@ -71,7 +71,7 @@ describe("JobEstimate", () => {
     await screen.findByTestId("estimate-preview");
     fireEvent.click(screen.getByTestId("button-download-docx"));
     await waitFor(() => expect(clicked).toEqual(["/api/estimates/est-1/file.docx"]));
-    expect(calls.find((call) => call.url.endsWith("/estimates") && call.method === "POST")?.body).toMatchObject({ date: localToday() });
+    expect(calls.find((call) => call.url.endsWith("/estimates") && call.method === "POST")?.body).toEqual({ today: localToday() });
   });
 
   it("sends to the client's primary email plus anyone added, with a message", async () => {
