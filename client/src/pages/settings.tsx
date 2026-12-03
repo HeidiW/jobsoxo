@@ -55,6 +55,7 @@ import { Switch } from "@/components/ui/switch";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import type { Settings, Invite } from "@shared/schema";
+import { BUSINESS_TIME_ZONE, nextZonedHour } from "@shared/zoned-time";
 import { COMPANY_FIELD_LABELS, isCompanyFieldFilled, missingCompanyFields } from "@shared/company-setup";
 import { invoicePrefixFromCompanyName, isDerivedInvoicePrefix } from "@shared/invoice-prefix";
 import { usePlaidLink, type PlaidAccountMeta } from "@/hooks/use-plaid-link";
@@ -1129,12 +1130,7 @@ export default function SettingsPage() {
   });
 
   function computeNextSyncTime(hour: number, fromDate: Date = new Date()): Date {
-    const next = new Date(fromDate);
-    next.setHours(hour, 0, 0, 0);
-    if (next <= fromDate) {
-      next.setDate(next.getDate() + 1);
-    }
-    return next;
+    return nextZonedHour(hour, BUSINESS_TIME_ZONE, fromDate);
   }
 
   const watchedSyncHour = form.watch("inboxSyncHour");
@@ -1450,7 +1446,7 @@ export default function SettingsPage() {
                         />
                       </FormControl>
                       <FormDescription>
-                        Hour of the day (server local time) when inbox auto-sync runs. Changes apply at the next scheduling cycle — no restart needed.
+                        Hour of the day, New York time, when the inbox updates (8 = 8 am). Changes apply from the next update; no restart needed.
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

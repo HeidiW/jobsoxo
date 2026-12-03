@@ -1,6 +1,8 @@
 // The business's local time zone. Servers run in UTC, so "today" for crews
 // must be computed here rather than with server-local Date methods.
-export const BUSINESS_TIME_ZONE = "America/New_York";
+import { BUSINESS_TIME_ZONE } from "@shared/zoned-time";
+
+export { BUSINESS_TIME_ZONE };
 
 /** The business-local calendar day of an instant, as "YYYY-MM-DD". */
 export function businessDay(instant: Date = new Date()): string {

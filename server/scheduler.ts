@@ -4,7 +4,9 @@
  * Runs a daily sync for every user who has connected their own Gmail account
  * (i.e. has a row in the google_tokens table). The sync hour is configurable
  * via the Settings page (persisted in the settings table) or the
- * INBOX_SYNC_HOUR environment variable (0-23). Defaults to 08:00.
+ * INBOX_SYNC_HOUR environment variable (0-23). Defaults to 08:00. Every hour
+ * here is business time (America/New_York), not the server's clock: Render
+ * runs in UTC, where 8:00 would be 3 or 4 AM in New York.
  *
  * lastSyncedAt is persisted in the settings table so it survives restarts.
  */
@@ -15,6 +17,8 @@ import { syncPlaidTransactionsForAllUsers } from "./plaid-sync";
 import { reconcileWithStripe } from "./stripe-reconcile";
 import { stripeEnabled } from "./stripe-payments";
 import { log } from "./logger";
+import { BUSINESS_TIME_ZONE } from "./business-time";
+import { nextZonedHour } from "@shared/zoned-time";
 
 let schedulerTimer: ReturnType<typeof setTimeout> | null = null;
 let plaidSchedulerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -75,18 +79,14 @@ export async function syncInboxForConnectedUsers(): Promise<void> {
   );
 }
 
-/**
- * Compute milliseconds until the next occurrence of `hour:00` local time.
- * If that time is in the past today, schedule it for tomorrow.
- */
+/** Milliseconds until the business clock next reads `hour`:00. */
 function msUntilNextHour(hour: number): number {
-  const now = new Date();
-  const next = new Date(now);
-  next.setHours(hour, 0, 0, 0);
-  if (next <= now) {
-    next.setDate(next.getDate() + 1);
-  }
-  return next.getTime() - now.getTime();
+  return nextZonedHour(hour, BUSINESS_TIME_ZONE).getTime() - Date.now();
+}
+
+/** "8:00 AM" in business time, for the scheduler's log lines. */
+function businessTimeLabel(instant: Date): string {
+  return instant.toLocaleTimeString("en-US", { timeZone: BUSINESS_TIME_ZONE, hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 }
 
 /**
@@ -94,21 +94,14 @@ function msUntilNextHour(hour: number): number {
  * Reads the configured hour from the database (same logic as the scheduler).
  */
 export async function getNextInboxSyncTime(): Promise<Date> {
-  const hour = await getInboxSyncHour();
-  const now = new Date();
-  const next = new Date(now);
-  next.setHours(hour, 0, 0, 0);
-  if (next <= now) {
-    next.setDate(next.getDate() + 1);
-  }
-  return next;
+  return nextZonedHour(await getInboxSyncHour(), BUSINESS_TIME_ZONE);
 }
 
 /**
  * Read the configured inbox sync hour from the database.
  * Falls back to the INBOX_SYNC_HOUR env var, then to 8.
  */
-async function getInboxSyncHour(): Promise<number> {
+export async function getInboxSyncHour(): Promise<number> {
   try {
     const s = await storage.getSettings();
     if (s?.inboxSyncHour != null) {
@@ -135,7 +128,7 @@ export function startInboxScheduler(): void {
     const delay = msUntilNextHour(syncHour);
     const nextRun = new Date(Date.now() + delay);
     log(
-      `Inbox auto-sync scheduled for ${nextRun.toLocaleTimeString()} (in ${Math.round(delay / 60_000)} min)`,
+      `Inbox auto-sync scheduled for ${businessTimeLabel(nextRun)} (in ${Math.round(delay / 60_000)} min)`,
       "scheduler"
     );
 
@@ -178,7 +171,7 @@ export function startPlaidScheduler(): void {
     const delay = msUntilNextHour(PLAID_SYNC_HOUR);
     const nextRun = new Date(Date.now() + delay);
     log(
-      `Plaid auto-sync scheduled for ${nextRun.toLocaleTimeString()} (in ${Math.round(delay / 60_000)} min)`,
+      `Plaid auto-sync scheduled for ${businessTimeLabel(nextRun)} (in ${Math.round(delay / 60_000)} min)`,
       "scheduler"
     );
 
@@ -219,7 +212,7 @@ export function startStripeReconcileScheduler(): void {
   }
   const scheduleNext = () => {
     const delay = msUntilNextHour(STRIPE_RECONCILE_HOUR);
-    log(`Stripe reconcile scheduled for ${new Date(Date.now() + delay).toLocaleTimeString()} (in ${Math.round(delay / 60_000)} min)`, "scheduler");
+    log(`Stripe reconcile scheduled for ${businessTimeLabel(new Date(Date.now() + delay))} (in ${Math.round(delay / 60_000)} min)`, "scheduler");
     stripeSchedulerTimer = setTimeout(async () => {
       log("Stripe reconcile starting…", "scheduler");
       try {

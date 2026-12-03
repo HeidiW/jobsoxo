@@ -3,8 +3,9 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { trackEvent } from "@/lib/analytics";
-import { format, differenceInDays } from "date-fns";
-import type { InboxTask, Client } from "@shared/schema";
+import { format, differenceInDays, isToday } from "date-fns";
+import type { InboxTask, Client, Settings } from "@shared/schema";
+import { hourLabel } from "@shared/zoned-time";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -493,12 +494,15 @@ export default function GmailTodos({ embedded = false }: { embedded?: boolean })
   const connected = status?.connected ?? false;
   const isLoading = statusLoading || tasksLoading || (connected && hiddenLoading);
 
-  // Format sync time label
+  // "Updated daily at 8 am · last updated 8:00 am": the inbox refreshes once a
+  // morning (New York time, hour set in Settings); Refresh fetches now.
+  const { data: settings } = useQuery<Settings>({ queryKey: ["/api/settings"] });
   const syncLabel = useMemo(() => {
-    if (!syncInfo?.lastSyncedAt) return null;
+    const daily = `Updated daily at ${hourLabel(settings?.inboxSyncHour ?? 8)}`;
+    if (!syncInfo?.lastSyncedAt) return daily;
     const d = new Date(syncInfo.lastSyncedAt);
-    return format(d, "h:mm a");
-  }, [syncInfo]);
+    return `${daily} · last updated ${format(d, isToday(d) ? "h:mm aaa" : "MMM d, h:mm aaa")}`;
+  }, [syncInfo, settings?.inboxSyncHour]);
 
   // Today's date label
   return (
@@ -511,8 +515,10 @@ export default function GmailTodos({ embedded = false }: { embedded?: boolean })
             {!embedded && <h2 style={{ margin: 0, fontSize: "27px", fontWeight: 700, letterSpacing: "-.02em" }}>Gmail tasks</h2>}
             <p style={{ margin: "6px 0 0", fontSize: "13.5px", color: "var(--faint)" }}>
               {status?.email ? `${status.email} · ` : ""}{isLoading ? "Loading email tasks…" : `${doneCount} of ${total} complete`}
-              {syncLabel ? ` · synced ${syncLabel}` : ""}
             </p>
+            {connected && (
+              <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--faint)" }} data-testid="text-inbox-sync-schedule">{syncLabel}</p>
+            )}
           </div>
           <button
             onClick={() => refreshMutation.mutate()}
