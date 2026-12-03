@@ -1,9 +1,10 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, integer, decimal, timestamp, date, boolean, jsonb, json, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, decimal, timestamp, date, boolean, jsonb, json, index, uniqueIndex, primaryKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { emailListSchema } from "./client-emails";
 import { LINE_ITEM_STATUSES } from "./line-item-status";
+import type { EstimateDocument } from "./estimate";
 import { INVOICE_STAGES, contractScopeLineSchema, stageBasisSchema, type ContractScopeLine, type StageBasis } from "@jobsoxo/staged-billing";
 
 // Decimal columns travel as strings, but forms often post a parsed number
@@ -204,6 +205,13 @@ export const lineItems = pgTable("line_items", {
   refs: text("refs"),
   // Work status set by hand: pending | in_progress | completed. Internal; not printed.
   status: text("status").notNull().default("pending"),
+  // How the line reads on an estimate (LINE_ITEM_KINDS): priced counts toward
+  // the job total; included is scope covered by another price; alternate is
+  // offered at its own price but not counted; note is text only.
+  kind: text("kind").notNull().default("priced"),
+  // Upper end of a price range ("$6,000 – $8,000"); amount is the low end.
+  amountHigh: decimal("amount_high", { precision: 10, scale: 2 }),
+  sortOrder: integer("sort_order").notNull().default(0),
 });
 
 export const lineItemsRelations = relations(lineItems, ({ one }) => ({
@@ -217,17 +225,41 @@ export const lineItemsRelations = relations(lineItems, ({ one }) => ({
   }),
 }));
 
+export const LINE_ITEM_KINDS = ["priced", "included", "alternate", "note"] as const;
+export type LineItemKind = (typeof LINE_ITEM_KINDS)[number];
+/** Kinds whose amount counts toward the job's total. */
+export const countsTowardTotal = (kind: string | null | undefined) => (kind ?? "priced") === "priced";
+
 const lineItemSchema = createInsertSchema(lineItems)
   .omit({ id: true })
   .extend({
     quantity: positiveNumericString("Quantity"),
-    rate: positiveNumericString("Rate"),
-    amount: positiveNumericString("Amount"),
+    // Included lines and notes carry no price, so rate and amount may be zero;
+    // validateLineItemKind requires a price where the kind needs one.
+    rate: nonNegativeNumericString("Rate"),
+    amount: nonNegativeNumericString("Amount"),
+    amountHigh: numericString("Top of range").nullable().optional(),
     status: z.enum(LINE_ITEM_STATUSES).optional(),
+    kind: z.enum(LINE_ITEM_KINDS).optional(),
+    sortOrder: z.number().int().optional(),
   });
-export const insertLineItemSchema = lineItemSchema.superRefine(validateLineItemAmount);
+function validateLineItem(data: Partial<z.infer<typeof lineItemSchema>>, ctx: z.RefinementCtx) {
+  validateLineItemAmount(data, ctx);
+  const kind = data.kind ?? "priced";
+  if ((kind === "priced" || kind === "alternate") && data.amount !== undefined && !(parseFloat(data.amount) > 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Amount must be greater than zero", path: ["amount"] });
+  }
+  if (data.amountHigh != null && data.amountHigh !== "") {
+    if (kind === "included" || kind === "note") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Only a priced line or an alternate can have a price range", path: ["amountHigh"] });
+    } else if (data.amount !== undefined && !(parseFloat(data.amountHigh) > parseFloat(data.amount))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Top of range must be more than the amount", path: ["amountHigh"] });
+    }
+  }
+}
+export const insertLineItemSchema = lineItemSchema.superRefine(validateLineItem);
 
-export const updateLineItemSchema = lineItemSchema.partial().superRefine(validateLineItemAmount);
+export const updateLineItemSchema = lineItemSchema.partial().superRefine(validateLineItem);
 export type InsertLineItem = z.infer<typeof insertLineItemSchema>;
 export type LineItem = typeof lineItems.$inferSelect;
 
@@ -821,6 +853,23 @@ export const insertScheduleEntrySchema = z.object({
   jobId: z.string().nullable().optional(),
 }).refine((value) => !value.endDate || value.endDate >= value.date, { message: "The end date can't be before the start", path: ["endDate"] });
 export type InsertScheduleEntry = z.infer<typeof insertScheduleEntrySchema>;
+
+// Estimates: every version of a job's pricing that was exported or sent, as
+// the exact document the client received (shared/estimate.ts). A new
+// version is saved only when the content changed since the last one.
+export const estimates = pgTable("estimates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  jobId: varchar("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  document: jsonb("document").$type<EstimateDocument>().notNull(),
+  total: decimal("total", { precision: 10, scale: 2 }).notNull(),
+  sentAt: timestamp("sent_at"),
+  sentTo: jsonb("sent_to").$type<string[]>(),
+  acceptedAt: timestamp("accepted_at"),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [uniqueIndex("estimates_job_version_idx").on(table.jobId, table.version)]);
+export type Estimate = typeof estimates.$inferSelect;
 
 // Every client email about an invoice (the invoice itself, change orders,
 // reminders) and what Resend reported back, so people can see whether it

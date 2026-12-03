@@ -1462,6 +1462,29 @@ export async function registerRoutes(
     }
   });
 
+  // Put a job's lines in the order given (every job line, each once).
+  app.put("/api/jobs/:id/line-items/order", async (req, res) => {
+    try {
+      const parsed = z.object({ ids: z.array(z.string()).min(1) }).safeParse(req.body);
+      if (!parsed.success) return badRequest(res, parsed.error);
+      const { ids } = parsed.data;
+      const current = await storage.getLineItems(req.params.id);
+      const known = new Set(current.map((item) => item.id));
+      if (ids.length !== current.length || new Set(ids).size !== ids.length || !ids.every((id) => known.has(id))) {
+        return res.status(409).json({ error: "The list changed while you were reordering. Reload and try again." });
+      }
+      await db.transaction(async (tx) => {
+        for (const [index, id] of ids.entries()) {
+          await tx.update(lineItems).set({ sortOrder: index + 1 }).where(eq(lineItems.id, id));
+        }
+      });
+      res.json(await storage.getLineItems(req.params.id));
+    } catch (error) {
+      console.error("Reorder line items error:", error);
+      res.status(500).json({ error: "Failed to reorder line items" });
+    }
+  });
+
   // Add a line item (incl. change orders) to an existing invoice and recalc totals
   app.post("/api/invoices/:id/line-items", async (req, res) => {
     try {

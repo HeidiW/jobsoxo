@@ -79,7 +79,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { businessDay } from "./business-time";
-import { eq, ne, desc, and, gte, lte, sql, isNull, or, inArray } from "drizzle-orm";
+import { asc, eq, ne, desc, and, gte, lte, sql, isNull, or, inArray } from "drizzle-orm";
 
 export type TeamMember = Pick<User, "id" | "username" | "displayName" | "email" | "isAdmin">;
 export type SetUserAdminResult = "ok" | "not_found" | "last_admin";
@@ -496,7 +496,7 @@ export class DatabaseStorage implements IStorage {
 
   // Line Items
   async getLineItems(jobId: string): Promise<LineItem[]> {
-    return db.select().from(lineItems).where(eq(lineItems.jobId, jobId));
+    return db.select().from(lineItems).where(eq(lineItems.jobId, jobId)).orderBy(asc(lineItems.sortOrder));
   }
 
   async getLineItem(id: string): Promise<LineItem | undefined> {
@@ -505,7 +505,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createLineItem(lineItem: InsertLineItem): Promise<LineItem> {
-    const [newItem] = await db.insert(lineItems).values(lineItem).returning();
+    // A new job line goes to the end unless a place was given.
+    let sortOrder = lineItem.sortOrder;
+    if (sortOrder === undefined && lineItem.jobId) {
+      const [row] = await db.select({ max: sql<number | null>`max(${lineItems.sortOrder})` }).from(lineItems).where(eq(lineItems.jobId, lineItem.jobId));
+      sortOrder = (row?.max ?? 0) + 1;
+    }
+    const [newItem] = await db.insert(lineItems).values({ ...lineItem, sortOrder }).returning();
     return newItem;
   }
 

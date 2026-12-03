@@ -1,7 +1,7 @@
 // Staged billing on the server: what a job's contract is worth, what has
 // already been invoiced and paid against it, and the snapshot a deposit,
 // progress or final invoice carries. See @jobsoxo/staged-billing.
-import { and, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "./db";
 import { changeOrders, invoices, jobs, lineItems } from "@shared/schema";
 import {
@@ -30,9 +30,14 @@ export interface JobBilling {
   nextProgressNumber: number;
 }
 
-/** The job's own scope lines: items attached to the job but not to any invoice. */
+/**
+ * The job's own scope lines: items attached to the job but not to any invoice.
+ * Alternates and estimate notes aren't part of the contract.
+ */
 export async function jobScope(jobId: string) {
-  const rows = await db.select().from(lineItems).where(and(eq(lineItems.jobId, jobId), isNull(lineItems.invoiceId)));
+  const rows = await db.select().from(lineItems)
+    .where(and(eq(lineItems.jobId, jobId), isNull(lineItems.invoiceId), inArray(lineItems.kind, ["priced", "included"])))
+    .orderBy(asc(lineItems.sortOrder));
   return contractFromLineItems(rows);
 }
 
