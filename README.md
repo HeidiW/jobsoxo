@@ -150,6 +150,7 @@ Run `grep -rhoE 'app\.(get|post|put|patch|delete)\("/api/[^"]+"' server/*.ts | s
 |---|---|
 | `/` | Dashboard: outstanding, collected this month, needs attention, this week on site |
 | `/clients` | Clients |
+| `/pricing` | Every job with its priced total and where its estimate stands (quoted jobs first), linking to its pricing and estimate |
 | `/jobs`, `/jobs/:id`, `/jobs/:id/line-items`, `/jobs/:id/estimate` | Jobs, job detail (documents, crew, materials, Billing panel), pricing, estimate (preview, PDF/Word, send, versions) |
 | `/materials` | Material purchases and receipt scanning |
 | `/invoices`, `/invoices/new`, `/invoices/:id`, `/invoices/:id/payment` | Invoices, builder with stage picker, detail, record payment |

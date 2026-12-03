@@ -19,6 +19,7 @@ import JobDetail from "@/pages/job-detail";
 import ChangeOrders from "@/pages/change-orders";
 import JobLineItems from "@/pages/job-line-items";
 import JobEstimate from "@/pages/job-estimate";
+import Pricing from "@/pages/pricing";
 import Invoices from "@/pages/invoices";
 import InvoiceNew from "@/pages/invoice-new";
 import InvoiceDetail from "@/pages/invoice-detail";
@@ -43,6 +44,7 @@ function Router() {
       <Route path="/" component={Dashboard} />
       <Route path="/clients" component={Clients} />
       <Route path="/jobs" component={Jobs} />
+      <Route path="/pricing" component={Pricing} />
       <Route path="/materials" component={Materials} />
       <Route path="/jobs/:id/line-items" component={JobLineItems} />
       <Route path="/jobs/:id/estimate" component={JobEstimate} />

@@ -94,3 +94,30 @@ describe("estimates", () => {
     expect((await storage.getJob(jobId))!.status).toBe("scheduled");
   });
 });
+
+describe("pricing overview", () => {
+  let app: Express;
+  beforeAll(async () => { app = await buildTestApp(); });
+
+  it("totals each job's priced lines and shows its latest estimate", async () => {
+    const client = await storage.createClient({ name: "Overview Co", email: "o@example.test" } as never);
+    const job = await storage.createJob({ clientId: client.id, title: "Overview job", status: "quoted" } as never);
+    const empty = await storage.createJob({ clientId: client.id, title: "Empty job", status: "quoted" } as never);
+    const lump = (description: string, amount: number, extra: Record<string, unknown> = {}) =>
+      request(app).post("/api/line-items").send({ jobId: job.id, category: "other", description, quantity: 1, unit: "lump", rate: amount, amount, ...extra }).expect(201);
+    await lump("Walls", 15000);
+    await lump("Mural", 6000, { amountHigh: 8000 });
+    await lump("Alternate cove", 3100, { kind: "alternate" });
+    await lump("Ask about railings", 0, { kind: "note" });
+    await request(app).post(`/api/jobs/${job.id}/estimates`).send({ date: "2026-11-12" }).expect(201);
+    await lump("Ceiling", 1000);
+    const v2 = (await request(app).post(`/api/jobs/${job.id}/estimates`).send({ date: "2026-11-28" }).expect(201)).body;
+
+    const overview = (await request(app).get("/api/pricing").expect(200)).body as Array<{ jobId: string }>;
+    expect(overview.find((row) => row.jobId === job.id)).toMatchObject({
+      title: "Overview job", clientName: "Overview Co", status: "quoted", lineCount: 5, total: 22000, totalHigh: 24000,
+      latest: { id: v2.id, version: 2, date: "2026-11-28", sentAt: null, acceptedAt: null },
+    });
+    expect(overview.find((row) => row.jobId === empty.id)).toMatchObject({ lineCount: 0, total: 0, totalHigh: null, latest: null });
+  });
+});

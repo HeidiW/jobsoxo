@@ -5,10 +5,10 @@
 // downloaded or emailed can be shown again exactly.
 import type { Express, Request } from "express";
 import { z } from "zod";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
-import { estimates, jobs, lineItems, type Estimate } from "@shared/schema";
+import { clients, estimates, jobs, lineItems, type Estimate } from "@shared/schema";
 import { buildEstimateDocument, estimateFileName, estimateOptionsSchema, sameEstimateContent, type EstimateDocument, type EstimateOptions } from "@shared/estimate";
 import { dedupeEmails } from "@shared/client-emails";
 import { businessDay } from "./business-time";
@@ -83,7 +83,50 @@ async function fileFor(row: Estimate, format: "pdf" | "docx") {
     : { body: await renderEstimateDocx(document), type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name: estimateFileName(document, "docx") };
 }
 
+export interface PricingRow {
+  jobId: string; title: string; status: string; clientName: string | null; address: string | null; createdAt: Date;
+  lineCount: number; total: number; totalHigh: number | null;
+  latest: { id: string; version: number; date: string; sentAt: Date | null; acceptedAt: Date | null } | null;
+}
+
+/** Every job with its priced total and where its estimate stands, for the Pricing page. */
+export async function pricingOverview(): Promise<PricingRow[]> {
+  const [jobRows, totals, latestRows] = await Promise.all([
+    db.select({ id: jobs.id, title: jobs.title, status: jobs.status, address: jobs.address, createdAt: jobs.createdAt, clientName: clients.name })
+      .from(jobs).leftJoin(clients, eq(clients.id, jobs.clientId)),
+    db.select({
+      jobId: lineItems.jobId,
+      lineCount: sql<number>`count(*)::int`,
+      total: sql<string>`coalesce(sum(${lineItems.amount}) filter (where ${lineItems.kind} = 'priced' and not coalesce(${lineItems.isChangeOrder}, false)), 0)`,
+      totalHigh: sql<string>`coalesce(sum(coalesce(${lineItems.amountHigh}, ${lineItems.amount})) filter (where ${lineItems.kind} = 'priced' and not coalesce(${lineItems.isChangeOrder}, false)), 0)`,
+    }).from(lineItems).where(isNull(lineItems.invoiceId)).groupBy(lineItems.jobId),
+    db.selectDistinctOn([estimates.jobId]).from(estimates).orderBy(estimates.jobId, desc(estimates.version)),
+  ]);
+  const byJob = new Map(totals.map((row) => [row.jobId, row]));
+  const latestByJob = new Map(latestRows.map((row) => [row.jobId, row]));
+  return jobRows.map((job) => {
+    const sums = byJob.get(job.id);
+    const latest = latestByJob.get(job.id);
+    const total = Number(sums?.total ?? 0);
+    const high = Number(sums?.totalHigh ?? 0);
+    return {
+      jobId: job.id, title: job.title, status: job.status, clientName: job.clientName, address: job.address, createdAt: job.createdAt,
+      lineCount: sums?.lineCount ?? 0, total, totalHigh: high > total ? high : null,
+      latest: latest ? { id: latest.id, version: latest.version, date: latest.document.date, sentAt: latest.sentAt, acceptedAt: latest.acceptedAt } : null,
+    };
+  });
+}
+
 export function registerEstimateRoutes(app: Express) {
+  app.get("/api/pricing", async (_req, res) => {
+    try {
+      res.json(await pricingOverview());
+    } catch (error) {
+      console.error("Pricing overview error:", error);
+      res.status(500).json({ error: "Couldn't load pricing" });
+    }
+  });
+
   // The estimate as it would read now; nothing is saved.
   app.post("/api/jobs/:id/estimate/preview", async (req, res) => {
     try {

@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Users, Briefcase, FileText, TriangleAlert, Calendar,
-  DollarSign, Settings, PaintBucket, Package, LogOut, Inbox,
+  DollarSign, Settings, PaintBucket, Package, LogOut, Inbox, Ruler,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -20,6 +20,7 @@ const navItems = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
   { title: "Clients", url: "/clients", icon: Users },
   { title: "Jobs", url: "/jobs", icon: Briefcase },
+  { title: "Pricing", url: "/pricing", icon: Ruler },
   { title: "Materials", url: "/materials", icon: Package },
   { title: "Invoices", url: "/invoices", icon: FileText },
   { title: "Change Orders", url: "/change-orders", icon: TriangleAlert },

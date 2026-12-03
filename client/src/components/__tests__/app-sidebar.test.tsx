@@ -36,13 +36,13 @@ describe("AppSidebar", () => {
     window.history.replaceState({}, "", "/");
   });
 
-  it("renders exactly nine main destinations and keeps Settings separate", () => {
+  it("renders exactly ten main destinations and keeps Settings separate", () => {
     renderSidebar("/");
     const mainMenu = screen.getByText("Main menu").closest('[data-slot="sidebar-group"]');
     expect(mainMenu).not.toBeNull();
     const items = Array.from(mainMenu!.querySelectorAll('a[data-testid^="nav-"]'));
     expect(items.map((item) => item.textContent?.trim())).toEqual([
-      "Dashboard", "Clients", "Jobs", "Materials", "Invoices", "Change Orders",
+      "Dashboard", "Clients", "Jobs", "Pricing", "Materials", "Invoices", "Change Orders",
       "Scheduling", "Payroll", "Inbox",
     ]);
     expect(screen.getByText("Settings").closest('[data-slot="sidebar-group"]')).not.toBe(mainMenu);
@@ -52,6 +52,7 @@ describe("AppSidebar", () => {
   it.each([
     ["/jobs/job-21", "nav-jobs"],
     ["/invoices/new", "nav-invoices"],
+    ["/pricing", "nav-pricing"],
     ["/payroll/worksheet?employeeId=crew-8", "nav-payroll"],
   ])("marks the correct parent active for %s", (path, testId) => {
     renderSidebar(path);
