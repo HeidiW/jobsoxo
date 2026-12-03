@@ -16,7 +16,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Client, Job } from "@shared/schema";
 import type { JobSafeguards } from "@/components/pricing/agreed-pricing";
 import {
-  defaultEstimateTitle, estimateLineParts, estimateTotalText, formatEstimateDate,
+  defaultEstimateTitle, estimateLineParts, estimateProjectLine, estimateTotalText, formatEstimateDate,
   type EstimateDocument, type EstimateOptions,
 } from "@shared/estimate";
 
@@ -54,22 +54,25 @@ const shortDate = (value: string) => new Date(value).toLocaleDateString("en-US",
 /** The estimate as the client will see it, from the same document as the PDF and Word file. */
 export function EstimatePreview({ doc }: { doc: EstimateDocument }) {
   const hasAlternates = doc.sections.some((section) => section.lines.some((line) => line.kind === "alternate"));
+  const site = estimateProjectLine(doc);
   return (
     <div className="mx-auto w-full max-w-[720px] rounded-md border bg-white p-6 text-[#1a1a1a] shadow-sm sm:p-10" data-testid="estimate-preview">
-      <p className="text-[#31572c]" data-testid="estimate-date">{formatEstimateDate(doc.date)}</p>
-      <p className="text-xl font-bold text-[#31572c]">{doc.company.name}</p>
-      {doc.company.address && <p className="text-xs text-[#666]">{doc.company.address}</p>}
-      {(doc.company.phone || doc.company.email) && <p className="text-xs text-[#666]">{[doc.company.phone, doc.company.email].filter(Boolean).join(" · ")}</p>}
-      <p className="mt-5 text-sm font-bold">{[doc.project.name.toUpperCase(), doc.project.address].filter(Boolean).join(". ")}</p>
-      <h2 className="mt-3 text-lg font-bold" data-testid="estimate-title">{doc.title}</h2>
+      <div className="border-b border-[#31572c] pb-3">
+        <p className="text-xl font-bold text-[#31572c]">{doc.company.name}</p>
+        {doc.company.address && <p className="text-xs text-[#666]">{doc.company.address}</p>}
+        {(doc.company.phone || doc.company.email) && <p className="text-xs text-[#666]">{[doc.company.phone, doc.company.email].filter(Boolean).join(" · ")}</p>}
+      </div>
+      <p className="mt-3 text-[#31572c]" data-testid="estimate-date">{formatEstimateDate(doc.date)}</p>
+      <h2 className="mt-5 text-lg font-bold" data-testid="estimate-title">{doc.title}</h2>
+      {site && <p className="text-sm text-[#666]" data-testid="estimate-site">{site}</p>}
       {doc.sections.length === 0 && <p className="mt-4 text-sm italic text-[#666]">No pricing on this job yet.</p>}
       {doc.sections.map((section, sectionIndex) => (
-        <div key={sectionIndex} className="mt-4">
+        <div key={sectionIndex} className="mt-6">
           {section.title && <p className="mb-1.5 text-sm font-bold uppercase">{section.title}</p>}
           {section.lines.map((line, lineIndex) => {
             const { label, price } = estimateLineParts(line);
             return (
-              <div key={lineIndex} className="mb-2 flex items-start justify-between gap-4 text-[15px]" data-testid={`estimate-line-${sectionIndex}-${lineIndex}`}>
+              <div key={lineIndex} className="mb-3.5 flex items-start justify-between gap-4 text-[15px] leading-relaxed" data-testid={`estimate-line-${sectionIndex}-${lineIndex}`}>
                 <span className={`min-w-0 whitespace-pre-line ${line.kind === "note" ? "italic text-[#666]" : ""}`}>{label}</span>
                 {price && <span className={`shrink-0 text-right tabular-nums ${line.kind === "alternate" ? "" : "font-bold"}`}>{price}</span>}
               </div>

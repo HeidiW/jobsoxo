@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildEstimateDocument, estimateLineParts, formatEstimateDate, formatEstimateMoney, sameEstimateContent } from "@shared/estimate";
+import { buildEstimateDocument, estimateLineParts, estimateProjectLine, formatEstimateDate, formatEstimateMoney, sameEstimateContent } from "@shared/estimate";
 
 const source = {
   company: { name: "Conor Foy Painting", address: "416 Wilson Avenue, Brooklyn 11221" },
@@ -48,5 +48,12 @@ describe("estimate comparison", () => {
     const doc = buildEstimateDocument(source, { date: "2026-11-12", version: 1 });
     const reordered = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(doc).reverse())));
     expect(sameEstimateContent(doc, reordered)).toBe(true);
+  });
+
+  it("puts the site under the title, naming the job only when the title doesn't", () => {
+    expect(estimateProjectLine(buildEstimateDocument(source, { date: "2026-11-12", version: 1 }))).toBe("2 Lexington Ave, NY NY 10010");
+    const chosen = buildEstimateDocument(source, { date: "2026-11-12", version: 1, title: "Pricing breakdown" });
+    expect(estimateProjectLine(chosen)).toBe("Gramercy Park Hotel · 2 Lexington Ave, NY NY 10010");
+    expect(estimateProjectLine({ ...chosen, project: { name: "Gramercy Park Hotel", address: null } })).toBe("Gramercy Park Hotel");
   });
 });

@@ -164,6 +164,12 @@ export function estimateLineParts(line: EstimateLine) {
   return { label, price: formatEstimatePrice(line.amount, line.amountHigh) };
 }
 
+/** The line under the title: the site address, led by the job name only when the title doesn't already say it. */
+export function estimateProjectLine(doc: EstimateDocument) {
+  const named = doc.title.toLowerCase().includes(doc.project.name.trim().toLowerCase());
+  return [named ? null : doc.project.name, doc.project.address].filter(Boolean).join(" · ") || null;
+}
+
 export function estimateTotalText(doc: EstimateDocument) {
   return formatEstimatePrice(doc.total, doc.totalHigh) ?? formatEstimateMoney(0);
 }

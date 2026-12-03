@@ -1,11 +1,11 @@
 // The PDF and Word files for an estimate, laid out from the same document as
-// the on-screen preview: date and letterhead, project, title, sections of
+// the on-screen preview: letterhead, a rule, date, title with the site under it, sections of
 // "code description … price", alternates and notes, an optional total, and
 // "Presented to" at the foot. Both are built on the server so the emailed
 // attachment and the downloads are the same file.
 import { jsPDF } from "jspdf";
 import { AlignmentType, BorderStyle, Document, Packer, Paragraph, Table, TableCell, TableLayoutType, TableRow, TextRun, WidthType } from "docx";
-import { estimateLineParts, estimateTotalText, formatEstimateDate, type EstimateDocument } from "@shared/estimate";
+import { estimateLineParts, estimateProjectLine, estimateTotalText, formatEstimateDate, type EstimateDocument } from "@shared/estimate";
 
 const INK = "1A1A1A";
 const MUTED = "666666";
@@ -14,7 +14,6 @@ const ACCENT = "31572C";
 function companyLines(doc: EstimateDocument) {
   return [doc.company.address, [doc.company.phone, doc.company.email].filter(Boolean).join(" · ") || null].filter((line): line is string => !!line);
 }
-const projectLine = (doc: EstimateDocument) => [doc.project.name.toUpperCase(), doc.project.address].filter(Boolean).join(". ");
 const hasAlternates = (doc: EstimateDocument) => doc.sections.some((section) => section.lines.some((line) => line.kind === "alternate"));
 
 // ── PDF ──────────────────────────────────────────────────────────────────────
@@ -48,12 +47,18 @@ export function renderEstimatePdf(doc: EstimateDocument): Buffer {
     y += opts.gap ?? 0;
   };
 
-  write(`${formatEstimateDate(doc.date)}`, { size: 12, color: ACCENT });
-  write(doc.company.name, { size: 16, style: "bold", color: ACCENT, gap: 2 });
+  write(doc.company.name, { size: 16, style: "bold", color: ACCENT, gap: 3 });
   for (const line of companyLines(doc)) write(line, { size: 9.5, color: MUTED });
+  y += 10;
+  pdf.setDrawColor(`#${ACCENT}`);
+  pdf.setLineWidth(0.6);
+  pdf.line(margin, y, pageWidth - margin, y);
+  y += 16;
+  write(formatEstimateDate(doc.date), { size: 11, color: ACCENT, gap: 14 });
+  write(doc.title, { size: 15, style: "bold", gap: 3 });
+  const site = estimateProjectLine(doc);
+  if (site) write(site, { size: 10.5, color: MUTED });
   y += 14;
-  write(projectLine(doc), { size: 10.5, style: "bold", gap: 10 });
-  write(doc.title, { size: 15, style: "bold", gap: 10 });
 
   for (const section of doc.sections) {
     if (section.title) {
@@ -66,7 +71,7 @@ export function renderEstimatePdf(doc: EstimateDocument): Buffer {
       pdf.setFont("helvetica", style);
       pdf.setFontSize(11);
       const lines: string[] = pdf.splitTextToSize(label, price ? labelWidth : pageWidth - margin * 2);
-      const lineHeight = 11 * 1.35;
+      const lineHeight = 11 * 1.5;
       ensureRoom(Math.min(lines.length, 3) * lineHeight);
       const top = y;
       const startPage = pdf.getNumberOfPages();
@@ -86,7 +91,7 @@ export function renderEstimatePdf(doc: EstimateDocument): Buffer {
         const priceY = pdf.getNumberOfPages() === startPage ? top : y - lineHeight;
         pdf.text(price, pageWidth - margin, priceY + 11, { align: "right" });
       }
-      y += 7;
+      y += 12;
     }
   }
 
@@ -126,6 +131,8 @@ const run = (text: string, opts: { size?: number; bold?: boolean; italics?: bool
 const NO_BORDER = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
 const NO_BORDERS = { top: NO_BORDER, bottom: NO_BORDER, left: NO_BORDER, right: NO_BORDER, insideHorizontal: NO_BORDER, insideVertical: NO_BORDER };
 const PRICE_TWIPS = 2400;
+/** 1.25 line spacing, so wrapped descriptions have room. */
+const LINE_SPACING = { line: 300 };
 
 type Row = { label: TextRun; price: TextRun | null; after?: number };
 
@@ -136,16 +143,16 @@ function priceTable(rows: Row[], border?: boolean) {
     columnWidths: [TEXT_WIDTH - PRICE_TWIPS, PRICE_TWIPS],
     layout: TableLayoutType.FIXED,
     borders: border ? { ...NO_BORDERS, top: { style: BorderStyle.SINGLE, size: 8, color: INK } } : NO_BORDERS,
-    rows: rows.map(({ label, price, after = 140 }) => new TableRow({
+    rows: rows.map(({ label, price, after = 240 }) => new TableRow({
       children: [
         new TableCell({
           width: { size: TEXT_WIDTH - PRICE_TWIPS, type: WidthType.DXA },
           columnSpan: price ? 1 : 2,
-          children: [new Paragraph({ spacing: { before: border ? 120 : 0, after }, children: [label] })],
+          children: [new Paragraph({ spacing: { ...LINE_SPACING, before: border ? 120 : 0, after }, children: [label] })],
         }),
         ...(price ? [new TableCell({
           width: { size: PRICE_TWIPS, type: WidthType.DXA },
-          children: [new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: border ? 120 : 0, after }, children: [price] })],
+          children: [new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { ...LINE_SPACING, before: border ? 120 : 0, after }, children: [price] })],
         })] : []),
       ],
     })),
@@ -161,17 +168,24 @@ function linesTable(lines: EstimateDocument["sections"][number]["lines"]) {
 }
 
 export async function renderEstimateDocx(doc: EstimateDocument): Promise<Buffer> {
+  const company = companyLines(doc);
+  const site = estimateProjectLine(doc);
   const children: Array<Paragraph | Table> = [
-    new Paragraph({ children: [run(formatEstimateDate(doc.date), { size: 12, color: ACCENT })] }),
-    new Paragraph({ children: [run(doc.company.name, { size: 16, bold: true, color: ACCENT })] }),
-    ...companyLines(doc).map((line) => new Paragraph({ children: [run(line, { size: 9.5, color: MUTED })] })),
-    new Paragraph({ spacing: { before: 280, after: 200 }, children: [run(projectLine(doc), { size: 10.5, bold: true })] }),
-    new Paragraph({ spacing: { after: 200 }, children: [run(doc.title, { size: 15, bold: true })] }),
+    new Paragraph({ spacing: { after: 60 }, children: [run(doc.company.name, { size: 16, bold: true, color: ACCENT })] }),
+    // The last letterhead line carries the rule under the letterhead.
+    ...company.map((line, index) => new Paragraph({
+      spacing: { after: index === company.length - 1 ? 200 : 20 },
+      border: index === company.length - 1 ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: ACCENT, space: 8 } } : undefined,
+      children: [run(line, { size: 9.5, color: MUTED })],
+    })),
+    new Paragraph({ spacing: { before: company.length ? 120 : 0, after: 280 }, children: [run(formatEstimateDate(doc.date), { size: 11, color: ACCENT })] }),
+    new Paragraph({ spacing: { after: site ? 60 : 320 }, children: [run(doc.title, { size: 15, bold: true })] }),
+    ...(site ? [new Paragraph({ spacing: { after: 320 }, children: [run(site, { size: 10.5, color: MUTED })] })] : []),
   ];
 
   for (const section of doc.sections) {
     if (section.title) {
-      children.push(new Paragraph({ spacing: { before: 160, after: 80 }, children: [run(section.title.toUpperCase(), { size: 10.5, bold: true })] }));
+      children.push(new Paragraph({ spacing: { before: 240, after: 120 }, children: [run(section.title.toUpperCase(), { size: 10.5, bold: true })] }));
     }
     if (section.lines.length) children.push(linesTable(section.lines));
   }
