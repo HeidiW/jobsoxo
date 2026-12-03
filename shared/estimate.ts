@@ -119,9 +119,18 @@ export function buildEstimateDocument(source: EstimateSource, options: Required<
   };
 }
 
+/** JSON with object keys sorted, so a document read back from jsonb (which reorders keys) compares equal. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
 /** True when two documents would read the same to the client (ignores the version number). */
 export function sameEstimateContent(a: EstimateDocument, b: EstimateDocument) {
-  return JSON.stringify({ ...a, version: 0 }) === JSON.stringify({ ...b, version: 0 });
+  return stableJson({ ...a, version: 0 }) === stableJson({ ...b, version: 0 });
 }
 
 // ── Wording shared by the preview, PDF and Word file ─────────────────────────

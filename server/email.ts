@@ -8,6 +8,7 @@ import { invoices, clients, jobs } from "@shared/schema";
 import { eq, and, sql, lte } from "drizzle-orm";
 import { sendSmsReminder, type SmsConfig } from "./sms";
 import { randomUUID } from "crypto";
+import { formatEstimateDate, type EstimateDocument } from "@shared/estimate";
 
 export function getAppBaseUrl(): string {
   const url = process.env.APP_URL?.replace(/\/$/, "");
@@ -827,4 +828,42 @@ export async function sendChangeOrderEmail(
     console.error("[ChangeOrder] Send error:", error);
     return { success: false, error: String(error) };
   }
+}
+
+const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** An estimate goes out as a short note with the PDF attached; replies go to the company's email. */
+export async function sendEstimateEmail(
+  args: { document: EstimateDocument; to: string[]; message?: string; pdf: { name: string; body: Buffer } },
+  config: EmailConfig,
+): Promise<{ success: boolean; error?: string }> {
+  const { document, to, message, pdf } = args;
+  const settings = await storage.getSettings();
+  const companyName = document.company.name;
+  const subject = `${document.title}, ${formatEstimateDate(document.date)} | ${companyName}`;
+  const intro = message?.trim() || `Please find attached our pricing for ${document.project.name}${document.project.address ? `, ${document.project.address}` : ""}.`;
+  const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 16px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;font-size:14px;line-height:1.6;">
+  <div style="max-width:560px;">
+    ${intro.split(/\n{2,}/).map((para) => `<p style="margin:0 0 14px;">${escapeHtml(para).replace(/\n/g, "<br>")}</p>`).join("")}
+    <p style="margin:0 0 14px;">The estimate is attached as a PDF: <strong>${escapeHtml(pdf.name)}</strong>.</p>
+    <p style="margin:24px 0 0;">${escapeHtml(companyName)}${document.company.address ? `<br><span style="color:#666;font-size:12px;">${escapeHtml(document.company.address)}</span>` : ""}${document.company.phone ? `<br><span style="color:#666;font-size:12px;">${escapeHtml(document.company.phone)}</span>` : ""}</p>
+  </div>
+</body></html>`;
+
+  if (config.provider === "resend" && config.apiKey) {
+    const result = await postToResend(config.apiKey, {
+      from: config.fromEmail || fromHeader(companyName),
+      to,
+      reply_to: replyToFor(settings),
+      subject,
+      html,
+      attachments: [{ filename: pdf.name, content: pdf.body.toString("base64") }],
+    });
+    return result.success ? { success: true } : { success: false, error: result.error };
+  }
+
+  console.log(`[Estimate] Would send to ${to.length} recipient(s): ${subject}`);
+  return { success: true };
 }

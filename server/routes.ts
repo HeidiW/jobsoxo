@@ -15,6 +15,7 @@ import { RECEIPT_MAX_BYTES } from "@shared/receipt-scan";
 import { applyResendEvent, latestDeliveries, listDeliveries, refreshDeliveries, verifyResendSignature } from "./email-delivery";
 import { registerNoteRoutes } from "./notes";
 import { registerScheduleEntryRoutes, scheduleEntriesByDay } from "./schedule-entries";
+import { registerEstimateRoutes } from "./estimates";
 import { registerSetupRoutes } from "./setup";
 import { jobBilling, stageSnapshot, StageError, type StageSnapshot } from "./invoice-billing";
 import type Stripe from "stripe";
@@ -810,6 +811,7 @@ export async function registerRoutes(
 
   registerNoteRoutes(app);
   registerScheduleEntryRoutes(app);
+  registerEstimateRoutes(app);
   registerSetupRoutes(app, requireAdmin);
 
   app.get("/api/address-suggestions", async (req, res) => {
