@@ -3,12 +3,15 @@ import { QueryClient, QueryFunction } from "@tanstack/react-query";
 export class ApiError extends Error {
   status: number;
   details?: Record<string, string[]>;
+  /** The JSON error body as sent, e.g. a safeguard's `code` and the matches it found. */
+  body?: Record<string, unknown>;
 
-  constructor(status: number, message: string, details?: Record<string, string[]>) {
+  constructor(status: number, message: string, details?: Record<string, string[]>, body?: Record<string, unknown>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
+    this.body = body;
   }
 }
 
@@ -16,14 +19,15 @@ async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     let message = res.statusText;
     let details: Record<string, string[]> | undefined;
+    let body: Record<string, unknown> | undefined;
 
     const contentType = res.headers.get("content-type") || "";
     if (contentType.includes("application/json")) {
       try {
-        const body = await res.json();
-        message = body.error || body.message || res.statusText;
-        if (body.details && typeof body.details === "object") {
-          details = body.details;
+        body = await res.json();
+        message = (body?.error as string) || (body?.message as string) || res.statusText;
+        if (body?.details && typeof body.details === "object") {
+          details = body.details as Record<string, string[]>;
         }
       } catch {
         message = res.statusText;
@@ -32,7 +36,7 @@ async function throwIfResNotOk(res: Response) {
       message = (await res.text()) || res.statusText;
     }
 
-    throw new ApiError(res.status, `${res.status}: ${message}`, details);
+    throw new ApiError(res.status, `${res.status}: ${message}`, details, body);
   }
 }
 

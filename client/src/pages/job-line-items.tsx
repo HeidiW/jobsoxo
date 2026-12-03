@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { AgreedPricingBanner, AgreedPricingChooser, type AgreedAction, type JobSafeguards } from "@/components/pricing/agreed-pricing";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -148,6 +149,8 @@ function LineItemForm({
   onPreviewChange,
   savedTotal,
   sidebarOpen,
+  confirmAgreedChange = false,
+  startAsChangeOrder = false,
 }: {
   jobId: string;
   lineItem?: LineItem;
@@ -157,6 +160,10 @@ function LineItemForm({
   onPreviewChange?: (info: PreviewInfo | null) => void;
   savedTotal?: number;
   sidebarOpen?: boolean;
+  /** The person chose to change the job's agreed pricing (see AgreedPricingChooser). */
+  confirmAgreedChange?: boolean;
+  /** Opened as "extra work on this job" from the agreed-pricing chooser. */
+  startAsChangeOrder?: boolean;
 }) {
   const { toast } = useToast();
   const isEdit = !!lineItem;
@@ -178,7 +185,7 @@ function LineItemForm({
       rate: lineItem && savedPriced && !isLumpSum(lineItem) ? lineItem.rate.toString() : "",
       amount: lineItem && savedPriced ? lineItem.amount.toString() : "",
       amountHigh: lineItem?.amountHigh?.toString() || "",
-      isChangeOrder: lineItem?.isChangeOrder || false,
+      isChangeOrder: lineItem?.isChangeOrder || startAsChangeOrder,
       changeOrderReason: lineItem?.changeOrderReason || "",
     },
   });
@@ -254,6 +261,7 @@ function LineItemForm({
         amountHigh: priced && showRange && data.amountHigh?.trim() ? parseFloat(data.amountHigh) : null,
         isChangeOrder: data.kind === "priced" ? data.isChangeOrder : false,
         changeOrderReason: data.kind === "priced" && data.isChangeOrder ? data.changeOrderReason : null,
+        ...(confirmAgreedChange ? { confirmAgreedChange: true } : {}),
       };
 
       const url = isEdit ? `/api/line-items/${lineItem.id}` : "/api/line-items";
@@ -272,6 +280,13 @@ function LineItemForm({
       onClose();
     },
     onError: (error: Error) => {
+      if (error instanceof ApiError && error.body?.code === "pricing_agreed") {
+        // The job's pricing became agreed since the page loaded; the banner and chooser take it from here.
+        void queryClient.invalidateQueries({ queryKey: ["/api/jobs", jobId, "safeguards"] });
+        toast({ title: "This job's pricing is agreed", description: String(error.body.error ?? ""), variant: "destructive" });
+        onClose();
+        return;
+      }
       if (error instanceof ApiError && error.details) {
         Object.entries(error.details).forEach(([field, messages]) => {
           form.setError(field as keyof LineItemFormValues, {
@@ -622,9 +637,33 @@ export default function JobLineItems() {
     enabled: !!id,
   });
 
+  // Agreed pricing: every add, edit or delete of a non-change-order line asks
+  // what the person means first, until they choose to change the agreed pricing.
+  const { data: safeguards } = useQuery<JobSafeguards>({ queryKey: ["/api/jobs", id, "safeguards"], enabled: !!id });
+  const agreedReasons = safeguards?.pricingAgreed ?? [];
+  const [unlocked, setUnlocked] = useState(false);
+  const [pendingAction, setPendingAction] = useState<AgreedAction | null>(null);
+  const [startAsChangeOrder, setStartAsChangeOrder] = useState(false);
+  const askFirst = agreedReasons.length > 0 && !unlocked;
+  const newJobAtSite = () => setLocation(`/jobs?new=1&from=${id}`);
+  const openForm = (item: LineItem | null, asChangeOrder = false) => {
+    setEditingItem(item);
+    setStartAsChangeOrder(asChangeOrder);
+    setIsDialogOpen(true);
+  };
+  const runAction = (pending: AgreedAction, confirmed = unlocked) => {
+    if (pending.action === "add") openForm(null);
+    else if (pending.action === "edit") openForm(lineItems?.find((item) => item.id === pending.itemId) ?? null);
+    else deleteMutation.mutate({ itemId: pending.itemId, confirmed });
+  };
+  const guarded = (pending: AgreedAction, item?: LineItem) => {
+    if (askFirst && !item?.isChangeOrder) setPendingAction(pending);
+    else runAction(pending);
+  };
+
   const deleteMutation = useMutation({
-    mutationFn: async (itemId: string) => {
-      const res = await apiRequest("DELETE", `/api/line-items/${itemId}`);
+    mutationFn: async ({ itemId, confirmed }: { itemId: string; confirmed: boolean }) => {
+      const res = await apiRequest("DELETE", `/api/line-items/${itemId}${confirmed ? "?confirmAgreedChange=1" : ""}`);
       return res;
     },
     onSuccess: () => {
@@ -635,9 +674,11 @@ export default function JobLineItems() {
       });
     },
     onError: (error: Error) => {
+      const agreed = error instanceof ApiError && error.body?.code === "pricing_agreed";
+      if (agreed) void queryClient.invalidateQueries({ queryKey: ["/api/jobs", id, "safeguards"] });
       toast({
-        title: "Error",
-        description: error.message,
+        title: agreed ? "This job's pricing is agreed" : "Error",
+        description: agreed ? String((error as ApiError).body?.error ?? "") : error.message,
         variant: "destructive",
       });
     },
@@ -785,12 +826,10 @@ export default function JobLineItems() {
               setPreviewInfo(null);
             }
           }}>
-            <DialogTrigger asChild>
-              <Button data-testid="button-add-line-item">
-                <Plus className="h-4 w-4 mr-2" />
-                Add Item
-              </Button>
-            </DialogTrigger>
+            <Button data-testid="button-add-line-item" onClick={() => guarded({ action: "add" })}>
+              <Plus className="h-4 w-4 mr-2" />
+              Add Item
+            </Button>
             <DialogContent className="max-w-md !flex flex-col max-h-[90dvh] overflow-hidden">
               <DialogHeader className="shrink-0">
                 <DialogTitle>{editingItem ? "Edit Line Item" : "Add Line Item"}</DialogTitle>
@@ -805,14 +844,27 @@ export default function JobLineItems() {
                   setEditingItem(null);
                   setPreviewInfo(null);
                 }}
-                onPreviewChange={(info) => setPreviewInfo(info)}
+                onPreviewChange={setPreviewInfo}
                 savedTotal={savedTotal}
                 sidebarOpen={sidebarOpen}
+                confirmAgreedChange={unlocked}
+                startAsChangeOrder={startAsChangeOrder}
               />
             </DialogContent>
           </Dialog>
         </div>
       </div>
+
+      {agreedReasons.length > 0 && <AgreedPricingBanner jobTitle={job.title} reasons={agreedReasons} unlocked={unlocked} onNewJob={newJobAtSite} />}
+      <AgreedPricingChooser
+        pending={pendingAction}
+        jobTitle={job.title}
+        reasons={agreedReasons}
+        onNewJob={newJobAtSite}
+        onChangeOrder={() => { setPendingAction(null); openForm(null, true); }}
+        onChangeAgreed={() => { const pending = pendingAction; setPendingAction(null); setUnlocked(true); if (pending) runAction(pending, true); }}
+        onCancel={() => setPendingAction(null)}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2">
@@ -910,10 +962,7 @@ export default function JobLineItems() {
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
                                 <DropdownMenuItem
-                                  onClick={() => {
-                                    setEditingItem(item);
-                                    setIsDialogOpen(true);
-                                  }}
+                                  onClick={() => guarded({ action: "edit", itemId: item.id }, item)}
                                   data-testid={`button-edit-item-${item.id}`}
                                 >
                                   <Edit className="h-4 w-4 mr-2" />
@@ -936,7 +985,7 @@ export default function JobLineItems() {
                                   Move down
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
-                                  onClick={() => deleteMutation.mutate(item.id)}
+                                  onClick={() => guarded({ action: "delete", itemId: item.id }, item)}
                                   className="text-destructive"
                                   data-testid={`button-delete-item-${item.id}`}
                                 >
