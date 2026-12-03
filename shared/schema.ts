@@ -241,8 +241,13 @@ const lineItemSchema = createInsertSchema(lineItems)
 function validateLineItem(data: Partial<z.infer<typeof lineItemSchema>>, ctx: z.RefinementCtx) {
   validateLineItemAmount(data, ctx);
   const kind = data.kind ?? "priced";
-  if ((kind === "priced" || kind === "alternate") && data.amount !== undefined && !(parseFloat(data.amount) > 0)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Amount must be greater than zero", path: ["amount"] });
+  if (kind === "priced" || kind === "alternate") {
+    if (data.rate !== undefined && !(parseFloat(data.rate) > 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Rate must be greater than zero", path: ["rate"] });
+    }
+    if (data.amount !== undefined && !(parseFloat(data.amount) > 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Amount must be greater than zero", path: ["amount"] });
+    }
   }
   if (data.amountHigh != null && data.amountHigh !== "") {
     if (kind === "included" || kind === "note") {
