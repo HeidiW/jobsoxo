@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation, useParams } from "wouter";
-import { ArrowLeft, CheckCircle2, Download, FileText, Mail } from "lucide-react";
+import { Link, useLocation, useParams } from "wouter";
+import { ArrowLeft, CheckCircle2, Download, FileText, Mail, Receipt } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Client, Job } from "@shared/schema";
+import type { JobSafeguards } from "@/components/pricing/agreed-pricing";
 import {
   defaultEstimateTitle, estimateLineParts, estimateTotalText, formatEstimateDate,
   type EstimateDocument, type EstimateOptions,
@@ -169,11 +170,15 @@ export default function JobEstimate() {
     placeholderData: (previous) => previous,
   });
   const history = useQuery<EstimateSummary[]>({ queryKey: ["/api/jobs", id, "estimates"], enabled: !!id });
+  // Once a version is accepted, the next step is billing it: a deposit if nothing's been invoiced yet.
+  const safeguards = useQuery<JobSafeguards>({ queryKey: ["/api/jobs", id, "safeguards"], enabled: !!id });
+  const jobInvoices = safeguards.data?.invoices ?? [];
   const doc = preview.data?.document;
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/jobs", id, "estimates"] });
     queryClient.invalidateQueries({ queryKey: ["/api/jobs", id, "estimate", "preview"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/jobs", id, "safeguards"] });
   };
   const save = async () => (await apiRequest("POST", `/api/jobs/${id}/estimates`, options)).json() as Promise<EstimateSummary>;
 
@@ -204,7 +209,7 @@ export default function JobEstimate() {
     onSuccess: (accepted) => {
       refresh();
       queryClient.invalidateQueries({ queryKey: ["/api/jobs"] });
-      toast({ title: "Marked accepted", description: `Version ${accepted.version}. A quoted job is now scheduled.` });
+      toast({ title: "Marked accepted", description: `Version ${accepted.version}. A quoted job is now scheduled. Next: create the deposit invoice.` });
     },
     onError: (error: Error) => toast({ title: "Couldn't mark it accepted", description: error.message, variant: "destructive" }),
   });
@@ -296,6 +301,21 @@ export default function JobEstimate() {
                           </Button>
                         )}
                       </div>
+                      {row.acceptedAt && safeguards.isSuccess && (
+                        jobInvoices.length === 0 ? (
+                          <Button asChild size="sm" className="mt-2 w-full">
+                            <Link href={`/invoices/new?jobId=${id}&stage=deposit`} data-testid={`button-deposit-invoice-${row.version}`}>
+                              <Receipt className="h-4 w-4 mr-1.5" />Create deposit invoice
+                            </Link>
+                          </Button>
+                        ) : (
+                          <p className="mt-2 text-xs text-muted-foreground" data-testid={`text-invoiced-${row.version}`}>
+                            Invoiced: {jobInvoices.map((invoice, index) => (
+                              <span key={invoice.id}>{index > 0 && ", "}<Link href={`/invoices/${invoice.id}`} className="underline">{invoice.invoiceNumber}</Link></span>
+                            ))}
+                          </p>
+                        )
+                      )}
                     </li>
                   ))}
                 </ul>}

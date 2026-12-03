@@ -814,9 +814,9 @@ export default function JobLineItems() {
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <a href={`/invoices/new?jobId=${id}`} data-testid="button-create-invoice-from-items">
+            <a href={`/invoices/new?jobId=${id}${safeguards && safeguards.invoices.length === 0 ? "&stage=deposit" : ""}`} data-testid="button-create-invoice-from-items">
               <FileText className="h-4 w-4 mr-2" />
-              Create Invoice
+              {safeguards && safeguards.invoices.length === 0 ? "Create deposit invoice" : "Create Invoice"}
             </a>
           </Button>
           <Dialog open={isDialogOpen} onOpenChange={(open) => {

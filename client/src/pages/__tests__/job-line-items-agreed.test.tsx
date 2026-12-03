@@ -93,6 +93,7 @@ describe("Pricing page on a job whose pricing is agreed", () => {
     expect(screen.queryByTestId("banner-pricing-agreed")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("button-add-line-item"));
     expect(await screen.findByTestId("checkbox-change-order")).toHaveAttribute("data-state", "unchecked");
+    expect(screen.getByTestId("button-create-invoice-from-items")).toHaveAttribute("href", "/invoices/new?jobId=job-1&stage=deposit");
     expect(screen.queryByTestId("dialog-pricing-agreed")).not.toBeInTheDocument();
   });
 });
