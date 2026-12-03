@@ -39,9 +39,12 @@ export function ClientForm({
   client,
   onClose,
   onSaved,
+  showCancel = true,
 }: {
   client?: Client;
   onClose: () => void;
+  /** False where there's nothing to go back to, e.g. the welcome screen. */
+  showCancel?: boolean;
   /** Called with the saved client, e.g. so a job form can select the one just added. */
   onSaved?: (client: Client) => void;
 }) {
@@ -74,6 +77,7 @@ export function ClientForm({
     },
     onSuccess: (saved: Client) => {
       void queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/setup/status"] });
       toast({
         title: isEdit ? "Client updated" : "Client added",
         description: `${form.getValues("name")} has been ${isEdit ? "updated" : "added"}.`,
@@ -325,7 +329,7 @@ export function ClientForm({
         />
 
         <div className="flex flex-col-reverse gap-2 border-t border-jx-line pt-4 sm:flex-row sm:justify-end">
-          <Button
+          {showCancel && <Button
             type="button"
             variant="outline"
             onClick={onClose}
@@ -334,7 +338,7 @@ export function ClientForm({
             data-testid="button-cancel-client"
           >
             Cancel
-          </Button>
+          </Button>}
           <Button
             type="submit"
             disabled={mutation.isPending}

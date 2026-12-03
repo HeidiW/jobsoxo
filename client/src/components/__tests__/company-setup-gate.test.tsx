@@ -1,29 +1,20 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { CompanySetupGate } from "@/components/company-setup-gate";
+import type { SetupStatus } from "@/components/setup/setup-checklist";
 import { queryClient } from "@/lib/queryClient";
 
-let mockUser = { id: "u1", username: "owner@example.com", isAdmin: true };
-vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: mockUser }) }));
+const status = (over: Partial<SetupStatus>): SetupStatus => ({
+  companyDetails: true, clients: 1, jobs: 0, invoices: 0, dismissed: false, ready: true, complete: false, ...over,
+});
 
-const complete = {
-  companyName: "Northstar Finish Co.",
-  companyEmail: "office@example.test",
-  companyPhone: "(212) 555-0100",
-  companyAddress: "18 Orchard Street",
-  taxRate: "0",
-  invoicePrefix: "INV",
-  invoiceTerms: "Due within 30 days.",
-};
-const incomplete = { ...complete, companyName: null, companyAddress: "" };
-
-function renderAt(path: string, settings: Record<string, unknown>) {
-  queryClient.setQueryData(["/api/settings"], settings);
+function renderAt(path: string, setup: SetupStatus | null) {
+  if (setup) queryClient.setQueryData(["/api/setup/status"], setup);
   const location = memoryLocation({ path, record: true });
   render(
     <QueryClientProvider client={queryClient}>
@@ -36,38 +27,33 @@ function renderAt(path: string, settings: Record<string, unknown>) {
 }
 
 describe("CompanySetupGate", () => {
-  beforeEach(() => {
-    queryClient.clear();
-    mockUser = { id: "u1", username: "owner@example.com", isAdmin: true };
-  });
-  afterEach(() => {
-    cleanup();
-    queryClient.clear();
+  beforeEach(() => queryClient.clear());
+  afterEach(() => { cleanup(); queryClient.clear(); });
+
+  it("keeps everyone on the welcome screen until the company details are saved", async () => {
+    const location = renderAt("/invoices", status({ companyDetails: false, clients: 0, ready: false }));
+    await waitFor(() => expect(location.history.at(-1)).toBe("/welcome"));
   });
 
-  it("sends an admin to Settings until setup is complete", async () => {
-    const location = renderAt("/invoices", incomplete);
-    await waitFor(() => expect(location.history.at(-1)).toBe("/settings"));
-    expect(screen.queryByTestId("banner-setup-pending")).not.toBeInTheDocument();
+  it("still locks the app after the company details while there's no client", async () => {
+    const location = renderAt("/settings", status({ clients: 0, ready: false }));
+    await waitFor(() => expect(location.history.at(-1)).toBe("/welcome"));
   });
 
-  it("leaves an admin where they are once setup is complete", async () => {
-    const location = renderAt("/invoices", complete);
+  it("leaves people where they are once setup is done", async () => {
+    const location = renderAt("/invoices", status({}));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(location.history).toEqual(["/invoices"]);
   });
 
-  it("lets members keep working with a banner", async () => {
-    mockUser = { id: "u2", username: "crew@example.com", isAdmin: false };
-    const location = renderAt("/jobs", incomplete);
-
-    expect(await screen.findByTestId("banner-setup-pending")).toHaveTextContent("An admin needs to fill in the company details");
-    expect(location.history).toEqual(["/jobs"]);
+  it("sends someone who opens the welcome screen after setup to the Dashboard", async () => {
+    const location = renderAt("/welcome", status({}));
+    await waitFor(() => expect(location.history.at(-1)).toBe("/"));
   });
 
-  it("shows nothing to members once setup is complete", () => {
-    mockUser = { id: "u2", username: "crew@example.com", isAdmin: false };
-    renderAt("/jobs", complete);
-    expect(screen.queryByTestId("banner-setup-pending")).not.toBeInTheDocument();
+  it("doesn't move anyone while the status is still loading", async () => {
+    const location = renderAt("/jobs", null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(location.history).toEqual(["/jobs"]);
   });
 });

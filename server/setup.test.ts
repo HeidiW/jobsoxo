@@ -14,12 +14,15 @@ describe("Set up your business checklist", () => {
     expect(before).toMatchObject({ dismissed: false, complete: false });
     expect(before.clients).toBeTypeOf("number");
 
-    await storage.updateSettings({ companyName: "Conor Foy Plaster", companyEmail: "office@example.test" });
+    await storage.updateSettings({ companyName: "Conor Foy Plaster", companyEmail: "office@example.test", companyPhone: "", companyAddress: null });
+    expect((await request(app).get("/api/setup/status").expect(200)).body.companyDetails).toBe(false);
+    await storage.updateSettings({ companyPhone: "(347) 555-0100", companyAddress: "416 Wilson Ave, Brooklyn, NY 11221", taxRate: "0", invoicePrefix: "CFP", invoiceTerms: "Due within 30 days." });
     const client = await storage.createClient({ name: "Setup Client", email: "setup@example.test" } as never);
     const job = await storage.createJob({ clientId: client.id, title: "Setup job", status: "quoted" } as never);
     const mid = (await request(app).get("/api/setup/status").expect(200)).body;
     expect(mid.companyDetails).toBe(true);
     expect(mid.clients).toBeGreaterThan(0);
+    expect(mid.ready).toBe(true);
     expect(mid.jobs).toBeGreaterThan(0);
     expect(mid.complete).toBe(mid.invoices > 0);
 

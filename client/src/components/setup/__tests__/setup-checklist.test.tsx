@@ -21,7 +21,7 @@ describe("SetupChecklist", () => {
     queryClient.clear();
     posts = [];
     auth.user = { id: "u1", isAdmin: true };
-    status = { companyDetails: true, clients: 0, jobs: 0, invoices: 0, dismissed: false, complete: false };
+    status = { companyDetails: true, clients: 0, jobs: 0, invoices: 0, dismissed: false, ready: false, complete: false };
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") { posts.push(String(url)); status = { ...status, dismissed: true }; }
       return Response.json(status);

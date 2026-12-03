@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Users, Briefcase, FileText, TriangleAlert, Calendar,
-  DollarSign, Settings, PaintBucket, Package, LogOut, Inbox, Ruler,
+  DollarSign, Settings, PaintBucket, Package, LogOut, Inbox, Ruler, Lock,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { partitionEmailTasks } from "@/components/inbox/email-state";
 import type { InboxTask, ChangeOrder } from "@shared/schema";
 import { isRouteActive } from "@/lib/app-shell";
+import { useSetupGate, WELCOME_PATH } from "@/hooks/use-setup-gate";
 
 const navItems = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
@@ -30,13 +31,37 @@ const navItems = [
 ];
 export const APP_PRIMARY_NAV_ITEMS = navItems.map((item) => item.title);
 
-function NavLink({ item, location, count }: {
+const LOCKED_HINT = "Finish setup first";
+
+function NavLink({ item, location, count, locked = false }: {
   item: typeof navItems[number];
   location: string;
   count?: number;
+  /** Until setup is finished every destination is shown but can't be opened. */
+  locked?: boolean;
 }) {
   const isActive = isRouteActive(location, item.url);
   const { isMobile, setOpenMobile } = useSidebar();
+  const testId = `nav-${item.title.toLowerCase().replace(/\s+/g, "-")}`;
+  if (locked) {
+    return (
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          aria-disabled="true"
+          title={LOCKED_HINT}
+          onClick={(event) => event.preventDefault()}
+          className="h-auto min-h-11 cursor-not-allowed rounded-full border-2 border-jx-line bg-jx-surface px-4 py-2.5 text-[14px] font-semibold text-jx-ink-3 hover:bg-jx-surface hover:text-jx-ink-3"
+          data-testid={testId}
+          data-locked="true"
+        >
+          <item.icon className="h-[17px] w-[17px] shrink-0" />
+          <span className="min-w-0 flex-1">{item.title}</span>
+          <Lock className="ml-auto h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="sr-only">({LOCKED_HINT})</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  }
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -47,7 +72,7 @@ function NavLink({ item, location, count }: {
         <Link
           href={item.url}
           onClick={() => { if (isMobile) setOpenMobile(false); }}
-          data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, "-")}`}
+          data-testid={testId}
         >
           <item.icon className="h-[17px] w-[17px] shrink-0" />
           <span className="min-w-0 flex-1">{item.title}</span>
@@ -71,6 +96,7 @@ function NavLink({ item, location, count }: {
 export function AppSidebar() {
   const [location] = useLocation();
   const { user, logout, isLoggingOut } = useAuth();
+  const { locked } = useSetupGate();
   const { data: inboxTasks } = useQuery<InboxTask[]>({
     queryKey: ["/api/inbox/tasks"],
     refetchInterval: 60_000,
@@ -101,6 +127,16 @@ export function AppSidebar() {
       <SidebarContent className="gap-5 px-4 py-4">
         <SidebarGroup className="p-0">
           <SidebarGroupLabel className="mb-2 px-1 text-xs font-medium text-jx-ink-3">Main menu</SidebarGroupLabel>
+          {locked && (
+            <Link
+              href={WELCOME_PATH}
+              className="mb-3 flex items-center gap-2 rounded-2xl bg-jx-green-tint px-3 py-2.5 text-[13px] font-semibold text-jx-green-ink no-underline"
+              data-testid="nav-finish-setup"
+            >
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {LOCKED_HINT}: add your company and first client
+            </Link>
+          )}
           <SidebarGroupContent>
             <SidebarMenu className="gap-2">
               {navItems.map((item) => (
@@ -108,6 +144,7 @@ export function AppSidebar() {
                   key={item.title}
                   item={item}
                   location={location}
+                  locked={locked}
                   count={item.title === "Inbox" ? inboxBadge : item.title === "Change Orders" ? changeOrderBadge : undefined}
                 />
               ))}
@@ -119,7 +156,7 @@ export function AppSidebar() {
           <SidebarGroupLabel className="mb-2 px-1 text-xs font-medium text-jx-ink-3">System</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu className="gap-2">
-              <NavLink item={{ title: "Settings", url: "/settings", icon: Settings }} location={location} />
+              <NavLink item={{ title: "Settings", url: "/settings", icon: Settings }} location={location} locked={locked} />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

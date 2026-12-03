@@ -14,6 +14,8 @@ export interface SetupStatus {
   jobs: number;
   invoices: number;
   dismissed: boolean;
+  /** Company details saved and at least one client: the app is unlocked. */
+  ready: boolean;
   complete: boolean;
 }
 

@@ -28,6 +28,7 @@ import Scheduling from "@/pages/scheduling";
 import PayrollArea from "@/components/payroll-area";
 import InboxShell from "@/components/inbox-shell";
 import Settings from "@/pages/settings";
+import Welcome from "@/pages/welcome";
 import Login from "@/pages/login";
 import ResetPassword from "@/pages/reset-password";
 import Privacy from "@/pages/privacy";
@@ -65,6 +66,7 @@ function Router() {
         <LegacyInboxRedirect />
       </Route>
       <Route path="/settings" component={Settings} />
+      <Route path="/welcome" component={Welcome} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -83,6 +85,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "/payroll/worksheet": "Gusto worksheet",
   "/inbox": "Inbox",
   "/settings": "Settings",
+  "/welcome": "Welcome",
 };
 
 function LegacyInboxRedirect() {

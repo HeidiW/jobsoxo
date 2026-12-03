@@ -12,13 +12,14 @@ vi.mock("@/hooks/use-auth", () => ({
 }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 
-function renderSidebar(path: string) {
+function renderSidebar(path: string, setup?: Record<string, unknown>) {
   window.history.replaceState({}, "", path);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   queryClient.setQueryData(["/api/inbox/tasks"], []);
   queryClient.setQueryData(["/api/change-orders"], []);
+  queryClient.setQueryData(["/api/setup/status"], setup ?? { companyDetails: true, clients: 1, jobs: 0, invoices: 0, dismissed: false, ready: true, complete: false });
   return render(
     <QueryClientProvider client={queryClient}>
       <Router>
@@ -57,5 +58,23 @@ describe("AppSidebar", () => {
   ])("marks the correct parent active for %s", (path, testId) => {
     renderSidebar(path);
     expect(screen.getByTestId(testId)).toHaveAttribute("data-active", "true");
+  });
+
+  it("locks every destination, Settings included, until setup is finished", () => {
+    renderSidebar("/welcome", { companyDetails: false, clients: 0, jobs: 0, invoices: 0, dismissed: false, ready: false, complete: false });
+    expect(screen.getByTestId("nav-finish-setup")).toHaveAttribute("href", "/welcome");
+    for (const id of ["nav-dashboard", "nav-clients", "nav-pricing", "nav-inbox", "nav-settings"]) {
+      const item = screen.getByTestId(id);
+      expect(item.tagName).toBe("BUTTON");
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveAttribute("title", "Finish setup first");
+    }
+    expect(screen.getByText("Main menu").closest('[data-slot="sidebar-group"]')!.querySelectorAll('a[href="/invoices"]')).toHaveLength(0);
+  });
+
+  it("opens the menu once setup is finished", () => {
+    renderSidebar("/");
+    expect(screen.queryByTestId("nav-finish-setup")).not.toBeInTheDocument();
+    expect(screen.getByTestId("nav-invoices").tagName).toBe("A");
   });
 });
