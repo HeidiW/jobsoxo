@@ -17,6 +17,7 @@ import { registerNoteRoutes } from "./notes";
 import { registerScheduleEntryRoutes, scheduleEntriesByDay } from "./schedule-entries";
 import { registerEstimateRoutes } from "./estimates";
 import { registerSetupRoutes, requireSetup } from "./setup";
+import { alreadyInvoicedMessage, jobInvoices, lookalikeJobs, pricingAgreedMessage, pricingAgreedReasons } from "./safeguards";
 import { jobBilling, stageSnapshot, StageError, type StageSnapshot } from "./invoice-billing";
 import type Stripe from "stripe";
 import { openPaymentDiscrepancies, reconcileWithStripe } from "./stripe-reconcile";
@@ -1189,6 +1190,22 @@ export async function registerRoutes(
     try {
       const parsed = insertJobSchema.safeParse(req.body);
       if (!parsed.success) return badRequest(res, parsed.error);
+      // Two jobs a person can't tell apart, or a second job at the same site
+      // that may really be the first one, are the start of billing mix-ups.
+      const lookalikes = await lookalikeJobs(parsed.data);
+      if (lookalikes.sameTitle.length > 0) {
+        return res.status(409).json({
+          code: "duplicate_job_title", jobs: lookalikes.sameTitle,
+          error: `This client already has a job called "${lookalikes.sameTitle[0].title}". Give this one a name that tells them apart, such as the phase or area.`,
+          details: { title: ["This client already has a job with this name"] },
+        });
+      }
+      if (lookalikes.sameSite.length > 0 && req.body?.confirmSeparateWork !== true) {
+        return res.status(409).json({
+          code: "same_site_job", jobs: lookalikes.sameSite,
+          error: `There's already a job at this address: ${lookalikes.sameSite.map((job) => `"${job.title}"`).join(", ")}. Is this a separate body of work, like another phase?`,
+        });
+      }
       const job = await storage.createJob(parsed.data);
       res.status(201).json(job);
     } catch (error) {
@@ -1201,6 +1218,19 @@ export async function registerRoutes(
     try {
       const parsed = insertJobSchema.partial().safeParse(req.body);
       if (!parsed.success) return badRequest(res, parsed.error);
+      if (parsed.data.title !== undefined || parsed.data.clientId !== undefined) {
+        const current = await storage.getJob(req.params.id);
+        if (current) {
+          const { sameTitle } = await lookalikeJobs({ clientId: parsed.data.clientId ?? current.clientId, title: parsed.data.title ?? current.title }, current.id);
+          if (sameTitle.length > 0) {
+            return res.status(409).json({
+              code: "duplicate_job_title", jobs: sameTitle,
+              error: `This client already has a job called "${sameTitle[0].title}". Give this one a name that tells them apart, such as the phase or area.`,
+              details: { title: ["This client already has a job with this name"] },
+            });
+          }
+        }
+      }
       const job = await storage.updateJob(req.params.id, parsed.data);
       if (!job) {
         return res.status(404).json({ error: "Job not found" });
@@ -1219,6 +1249,19 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Delete job error:", error);
       res.status(500).json({ error: "Failed to delete job" });
+    }
+  });
+
+  // What the pricing page and invoice builder warn about up front: why the
+  // job's pricing counts as agreed, and the invoices it already has.
+  app.get("/api/jobs/:id/safeguards", async (req, res) => {
+    try {
+      if (!(await storage.getJob(req.params.id))) return res.status(404).json({ error: "Job not found" });
+      const [pricingAgreed, invoicesForJob] = await Promise.all([pricingAgreedReasons(req.params.id), jobInvoices(req.params.id)]);
+      res.json({ pricingAgreed, invoices: invoicesForJob });
+    } catch (error) {
+      console.error("Job safeguards error:", error);
+      res.status(500).json({ error: "Failed to check the job" });
     }
   });
 
@@ -1429,10 +1472,27 @@ export async function registerRoutes(
     }
   });
 
+  // A job's own lines are its pricing; once that's agreed (accepted estimate,
+  // work under way, or invoiced) a change needs a deliberate yes. Change-order
+  // lines are the normal way to add work to an agreed job, so they pass.
+  async function refuseAgreedPricingChange(res: Response, jobIds: Array<string | null | undefined>, confirmed: unknown) {
+    if (confirmed === true || confirmed === "1" || confirmed === "true") return false;
+    for (const jobId of new Set(jobIds.filter((value): value is string => !!value))) {
+      const reasons = await pricingAgreedReasons(jobId);
+      if (reasons.length === 0) continue;
+      const job = await storage.getJob(jobId);
+      res.status(409).json({ code: "pricing_agreed", reasons, job: job ? { id: job.id, title: job.title, address: job.address, clientId: job.clientId } : null, error: pricingAgreedMessage(job ?? { title: "this job" }, reasons) });
+      return true;
+    }
+    return false;
+  }
+  const PRICING_FIELDS = ["jobId", "description", "quantity", "unit", "rate", "amount", "amountHigh", "kind", "category", "isChangeOrder"] as const;
+
   app.post("/api/line-items", async (req, res) => {
     try {
       const parsed = insertLineItemSchema.safeParse(req.body);
       if (!parsed.success) return badRequest(res, parsed.error);
+      if (!parsed.data.invoiceId && !parsed.data.isChangeOrder && await refuseAgreedPricingChange(res, [parsed.data.jobId], req.body?.confirmAgreedChange)) return;
       const item = await storage.createLineItem(parsed.data);
       res.status(201).json(item);
     } catch (error) {
@@ -1447,6 +1507,11 @@ export async function registerRoutes(
       if (!existing) return res.status(404).json({ error: "Line item not found" });
       const parsed = updateLineItemSchema.safeParse(req.body);
       if (!parsed.success) return badRequest(res, parsed.error);
+      // Moving a line between jobs changes both jobs' pricing.
+      const changesPricing = PRICING_FIELDS.some((field) => field in parsed.data && String(parsed.data[field] ?? "") !== String(existing[field] ?? ""));
+      const staysChangeOrder = !!existing.isChangeOrder && parsed.data.isChangeOrder !== false;
+      if (!existing.invoiceId && changesPricing && !staysChangeOrder
+        && await refuseAgreedPricingChange(res, [existing.jobId, parsed.data.jobId], req.body?.confirmAgreedChange)) return;
       const item = await storage.updateLineItem(req.params.id, parsed.data);
       if (!item) return res.status(404).json({ error: "Line item not found" });
       if (existing.invoiceId) await recalcInvoiceTotals(existing.invoiceId);
@@ -1461,6 +1526,7 @@ export async function registerRoutes(
     try {
       const existing = await storage.getLineItem(req.params.id);
       if (!existing) return res.status(404).json({ error: "Line item not found" });
+      if (!existing.invoiceId && !existing.isChangeOrder && await refuseAgreedPricingChange(res, [existing.jobId], req.query.confirmAgreedChange)) return;
       await storage.deleteLineItem(req.params.id);
       if (existing.invoiceId) await recalcInvoiceTotals(existing.invoiceId);
       res.status(204).send();
@@ -1800,6 +1866,12 @@ export async function registerRoutes(
       const inputParsed = createInvoiceInputSchema.safeParse(req.body);
       if (!inputParsed.success) return badRequest(res, inputParsed.error);
       const { lineItems: rawItems, send, stage = "standalone", stageBasis = null, ...invoiceData } = inputParsed.data;
+      // A second whole-job invoice bills the same work twice (staged invoices
+      // are already capped at what's left of the contract).
+      if (stage === "standalone" && invoiceData.jobId && req.body?.confirmAlreadyInvoiced !== true) {
+        const existing = await jobInvoices(invoiceData.jobId);
+        if (existing.length > 0) return res.status(409).json({ code: "job_already_invoiced", invoices: existing, error: alreadyInvoicedMessage(existing) });
+      }
       const staged = await resolveStage(stage, stageBasis, invoiceData.jobId ?? null);
       if ("error" in staged) return res.status(400).json({ error: staged.error });
       // A staged invoice carries exactly one billable line, computed from the job's contract.

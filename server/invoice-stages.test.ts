@@ -202,7 +202,10 @@ describe("staged invoices", () => {
     expect(lumpDeposit).toMatchObject({ contractTotal: "11200.00", total: "5500.00", contractScope: [] });
     await storage.updateJob(emptyJob.id, { estimatedTotal: null } as never);
 
-    const plain = (await request(app).post("/api/invoices").send({ ...base(), jobId: emptyJob.id, lineItems: [{ category: "labor", description: "Touch-ups", quantity: 2, unit: "hours", rate: 50 }] }).expect(201)).body;
+    // The job already has the deposit, so a whole-job invoice asks first.
+    const touchUps = { ...base(), jobId: emptyJob.id, lineItems: [{ category: "labor", description: "Touch-ups", quantity: 2, unit: "hours", rate: 50 }] };
+    expect((await request(app).post("/api/invoices").send(touchUps).expect(409)).body.code).toBe("job_already_invoiced");
+    const plain = (await request(app).post("/api/invoices").send({ ...touchUps, confirmAlreadyInvoiced: true }).expect(201)).body;
     expect(plain).toMatchObject({ stage: "standalone", stageBasis: null, contractScope: null, contractTotal: null, total: "100.00" });
   });
 
