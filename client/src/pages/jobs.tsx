@@ -137,6 +137,9 @@ export default function Jobs() {
   const clientId = new URLSearchParams(search).get("clientId");
   // Arriving with ?new=1 (from the setup checklist) opens the job form straight away.
   const openOnArrival = new URLSearchParams(search).get("new") === "1";
+  // ?from=<job id> ("New job at this site" on an agreed job): same client and address, separate work.
+  const fromJobId = new URLSearchParams(search).get("from");
+  const { data: fromJob, isLoading: fromJobLoading } = useQuery<Job>({ queryKey: ["/api/jobs", fromJobId], enabled: openOnArrival && !!fromJobId });
   const [activeFilter, setActiveFilter] = useState<JobFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [isDialogOpen, setIsDialogOpen] = useState(openOnArrival);
@@ -216,7 +219,11 @@ export default function Jobs() {
             </DialogTitle>
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-            <JobForm job={editingJob || undefined} onSuccess={() => {}} onClose={closeDialog} />
+            {!editingJob && fromJobId && fromJobLoading ? (
+              <div className="space-y-3 py-2" aria-label="Loading"><div className="h-10 animate-pulse rounded-xl bg-jx-surface" /><div className="h-10 animate-pulse rounded-xl bg-jx-surface" /></div>
+            ) : (
+              <JobForm job={editingJob || undefined} sameSiteAs={!editingJob && fromJob ? fromJob : undefined} onSuccess={() => {}} onClose={closeDialog} />
+            )}
           </div>
         </DialogContent>
       </Dialog>

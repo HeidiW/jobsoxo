@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ClientForm } from "@/components/clients/client-form";
 import { useForm, useFieldArray } from "react-hook-form";
@@ -49,17 +50,29 @@ const jobFormSchema = z.object({
 
 type JobFormValues = z.infer<typeof jobFormSchema>;
 
+/** A job at the same address, as the server's same-site check reports it. */
+interface SiteMatch { id: string; title: string; status: string; clientName: string | null; address: string | null }
+
+const STATUS_WORDS: Record<string, string> = { quoted: "quoted", scheduled: "scheduled", in_progress: "in progress", completed: "completed" };
+
 export default function JobForm({
   job,
   onSuccess,
   onClose,
+  sameSiteAs,
 }: {
   job?: Job;
   onSuccess: () => void;
   onClose: () => void;
+  /** "New job at this site": start from this job's client and address, as separate work. */
+  sameSiteAs?: Pick<Job, "id" | "title" | "clientId" | "address">;
 }) {
   const { toast } = useToast();
   const isEdit = !!job;
+  // A second job at the same address may be another phase (fine) or the same
+  // work entered twice (not); the server asks, and the person answers here.
+  const [siteMatches, setSiteMatches] = useState<SiteMatch[] | null>(null);
+  const separateWork = useRef(!!sameSiteAs);
 
   const { data: clients } = useQuery<Client[]>({
     queryKey: ["/api/clients"],
@@ -86,10 +99,10 @@ export default function JobForm({
   const form = useForm<JobFormValues>({
     resolver: zodResolver(jobFormSchema),
     defaultValues: {
-      clientId: job?.clientId || "",
+      clientId: job?.clientId || sameSiteAs?.clientId || "",
       title: job?.title || "",
       description: job?.description || "",
-      address: job?.address || "",
+      address: job?.address || sameSiteAs?.address || "",
       status: (job?.status as JobFormValues["status"]) || "quoted",
       squareFootage: job?.squareFootage?.toString() || "",
       startDate: job?.startDate ? format(parseScheduleDate(job.startDate)!, "yyyy-MM-dd") : "",
@@ -121,6 +134,7 @@ export default function JobForm({
         startDate: jobData.startDate ? new Date(jobData.startDate).toISOString() : null,
         endDate: jobData.endDate ? new Date(jobData.endDate).toISOString() : null,
         referenceCodes: jobData.referenceCodes ?? [],
+        ...(!isEdit && separateWork.current ? { confirmSeparateWork: true } : {}),
       };
       const res = await apiRequest(method, url, payload);
       const savedJob = await res.json();
@@ -144,6 +158,10 @@ export default function JobForm({
       onClose();
     },
     onError: (error: Error) => {
+      if (error instanceof ApiError && error.body?.code === "same_site_job") {
+        setSiteMatches((error.body.jobs as SiteMatch[]) ?? []);
+        return;
+      }
       if (error instanceof ApiError && error.details) {
         Object.entries(error.details).forEach(([field, messages]) => {
           form.setError(field as keyof JobFormValues, {
@@ -161,6 +179,11 @@ export default function JobForm({
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit((d) => mutation.mutate(d))} className="space-y-4">
+        {sameSiteAs && !isEdit && (
+          <div className="rounded-2xl border border-jx-line bg-jx-surface p-3 text-sm text-jx-ink" data-testid="note-same-site">
+            New job at the same site as <strong>{sameSiteAs.title}</strong>, with its own pricing, estimate and invoices. Give it a name that tells the two apart, such as the phase or area.
+          </div>
+        )}
         <FormField
           control={form.control}
           name="clientId"
@@ -206,7 +229,7 @@ export default function JobForm({
             <FormItem>
               <FormLabel>Job Title *</FormLabel>
               <FormControl>
-                <Input placeholder="Interior painting - Living Room" {...field} data-testid="input-job-title" />
+                <Input placeholder={sameSiteAs ? `e.g. ${sameSiteAs.title}, Phase 2` : "Interior painting - Living Room"} {...field} data-testid="input-job-title" />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -439,6 +462,29 @@ export default function JobForm({
               </FormItem>
             )}
           />
+        )}
+        {siteMatches && siteMatches.length > 0 && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100" role="alert" data-testid="panel-same-site-jobs">
+            <p className="font-semibold">There's already a job at this address</p>
+            <ul className="mt-2 space-y-1">
+              {siteMatches.map((match) => (
+                <li key={match.id}>
+                  <Link href={`/jobs/${match.id}`} className="font-medium underline" onClick={onClose} data-testid={`link-same-site-${match.id}`}>{match.title}</Link>
+                  <span className="text-amber-900/80 dark:text-amber-100/80"> · {[match.clientName, STATUS_WORDS[match.status] ?? match.status].filter(Boolean).join(" · ")}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2">If this is the same work, open that job instead. If it's separate work at the same site, such as another phase, create it as a new job.</p>
+            <Button
+              type="button"
+              className="mt-3"
+              disabled={mutation.isPending}
+              onClick={() => { separateWork.current = true; setSiteMatches(null); void form.handleSubmit((values) => mutation.mutate(values))(); }}
+              data-testid="button-confirm-separate-work"
+            >
+              It's separate work, create the job
+            </Button>
+          </div>
         )}
         <div className="flex justify-end gap-2 pt-4">
           <Button type="button" variant="outline" onClick={onClose} data-testid="button-cancel-job">
